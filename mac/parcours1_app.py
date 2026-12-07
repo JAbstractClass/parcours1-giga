@@ -1,0 +1,189 @@
+#!/usr/bin/env python3
+# ---------------------------------------------------------------------------
+# Parcours 1 - Mac-App: Dashboard im eigenen Fenster. Wird an der Anlage die Sprechtaste
+# (linker Taster) gehalten, nimmt die App ueber das Mikrofon des Macs auf und schickt die
+# Aufnahme beim Loslassen an den Server (jl-parcours) - genau wie es sonst der Giga tut.
+# Solange die App laeuft, schickt der Giga seine eigene Aufnahme nicht (Einstellung stimme_giga=0).
+#
+# Sprechtaste erkennen: Status des Giga per MQTT vom M5Stack-Broker (p1/status, Feld "sprechen"),
+# ersatzweise per HTTP-Abfrage am Giga. Start: mac/app_bauen.sh baut "Parcours 1.app".
+# ---------------------------------------------------------------------------
+import json
+import os
+import re
+import socket
+import threading
+import time
+import urllib.request
+
+import numpy as np
+import paho.mqtt.client as mqtt
+import sounddevice as sd
+import webview
+
+HIER = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.dirname(HIER)
+STIMME_URL = "https://minime.love66.app/p1/stimme"
+RATE = 16000
+LOG = os.path.expanduser("~/Library/Logs/Parcours1.log")
+
+zustand = {"giga": "172.20.10.2", "status": "", "sprechen": False, "statusZeit": 0.0}
+lock = threading.Lock()
+
+
+def log(*t):
+    with open(LOG, "a", encoding="utf-8") as f:
+        f.write(time.strftime("%H:%M:%S ") + " ".join(str(x) for x in t) + "\n")
+
+
+def token():
+    """Server-Zugang aus M5Panel/secrets.h (liegt nicht im Repo)."""
+    with open(os.path.join(REPO, "M5Panel", "secrets.h"), encoding="utf-8") as f:
+        m = re.search(r'#define\s+P1_TOKEN\s+"([^"]+)"', f.read())
+    return m.group(1) if m else ""
+
+
+def giga_url(pfad=""):
+    with lock:
+        return f"http://{zustand['giga']}{pfad}"
+
+
+def giga_einst(k, v):
+    try:
+        urllib.request.urlopen(giga_url(f"/einst?k={k}&v={v}"), timeout=4).read()
+        return True
+    except OSError:
+        return False
+
+
+# ---------- Status des Giga ----------
+def status_neu(text):
+    try:
+        d = json.loads(text)
+    except ValueError:
+        return
+    with lock:
+        zustand["status"] = text.replace("\n", "").replace("\r", "")
+        zustand["sprechen"] = bool(d.get("sprechen"))
+        zustand["statusZeit"] = time.time()
+        if d.get("ip"):
+            zustand["giga"] = d["ip"]
+
+
+def broker_suchen(warten=8.0):
+    u = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    u.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    try:
+        u.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEPORT, 1)
+    except OSError:
+        pass
+    u.bind(("", 47900))
+    u.settimeout(warten)
+    try:
+        while True:
+            d, a = u.recvfrom(64)
+            if d.startswith(b"P1BROKER"):
+                return a[0]
+    except OSError:
+        return None
+    finally:
+        u.close()
+
+
+def mqtt_lauf():
+    while True:
+        ip = broker_suchen()
+        if not ip:
+            time.sleep(2)
+            continue
+        log("M5-Broker", ip)
+        c = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id=f"mac-parcours-{os.getpid()}")
+        c.on_connect = lambda cl, u, f, rc, p=None: cl.subscribe("p1/status")
+        c.on_message = lambda cl, u, m: status_neu(m.payload.decode("utf-8", "replace"))
+        try:
+            c.connect(ip, 1883, keepalive=30)
+            c.loop_forever()
+        except OSError as e:
+            log("MQTT", e)
+        time.sleep(2)
+
+
+def http_lauf():
+    """Ersatz, falls per MQTT nichts kommt: Giga direkt fragen."""
+    while True:
+        with lock:
+            alt = time.time() - zustand["statusZeit"] > 1.5
+        if alt:
+            try:
+                status_neu(urllib.request.urlopen(giga_url("/status"), timeout=2).read().decode())
+            except OSError:
+                pass
+            time.sleep(0.25)
+        else:
+            time.sleep(0.5)
+
+
+# ---------- Aufnahme ----------
+def senden(pcm, status):
+    req = urllib.request.Request(STIMME_URL, data=pcm, method="POST", headers={
+        "X-P1-Token": TOKEN, "X-P1-Format": "s16le-16000", "X-P1-Status": status[:3000],
+        "Content-Type": "application/octet-stream"})
+    try:
+        with urllib.request.urlopen(req, timeout=60) as r:
+            log("gesendet", len(pcm) // 2 / RATE, "s ->", r.read().decode()[:80])
+    except OSError as e:
+        log("senden fehlgeschlagen", e)
+
+
+def aufnahme_lauf():
+    teile, stream = [], None
+    while True:
+        with lock:
+            sprechen = zustand["sprechen"] and time.time() - zustand["statusZeit"] < 2
+            status = zustand["status"]
+        if sprechen and stream is None:
+            teile = []
+            stream = sd.InputStream(samplerate=RATE, channels=1, dtype="int16",
+                                    callback=lambda d, n, t, s: teile.append(d.copy()))
+            stream.start()
+            log("Aufnahme an")
+        elif not sprechen and stream is not None:
+            time.sleep(0.25)                      # Satzende nicht abschneiden
+            stream.stop(); stream.close(); stream = None
+            pcm = np.concatenate(teile).astype("<i2").tobytes() if teile else b""
+            log("Aufnahme aus", len(pcm) // 2 / RATE, "s")
+            if len(pcm) >= RATE // 3 * 2:
+                threading.Thread(target=senden, args=(pcm, status), daemon=True).start()
+        time.sleep(0.05)
+
+
+def einst_halten():
+    """Giga soll nicht selbst senden, solange die App laeuft (nach Neustart des Giga erneut setzen)."""
+    while True:
+        giga_einst("stimme_giga", 0)
+        time.sleep(30)
+
+
+def main():
+    global TOKEN
+    TOKEN = token()
+    log("Start, Token", "ok" if len(TOKEN) >= 24 else "FEHLT")
+    for f in (mqtt_lauf, http_lauf, aufnahme_lauf, einst_halten):
+        threading.Thread(target=f, daemon=True).start()
+    fenster = webview.create_window("Parcours 1", giga_url("/"), width=1280, height=820, min_size=(420, 600))
+
+    def ip_folgen():                              # bekommt der Giga eine andere Adresse, Fenster nachziehen
+        geladen = giga_url("/")
+        while True:
+            time.sleep(3)
+            if giga_url("/") != geladen:
+                geladen = giga_url("/"); fenster.load_url(geladen)
+
+    threading.Thread(target=ip_folgen, daemon=True).start()
+    webview.start()
+    giga_einst("stimme_giga", 1)                  # beim Beenden: Giga sendet wieder selbst
+    log("Ende")
+
+
+if __name__ == "__main__":
+    main()

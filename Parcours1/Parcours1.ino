@@ -274,6 +274,7 @@ const uint32_t AUDIO_MAX = 20UL * MIC_RATE;      // hoechstens 20 s
 int16_t* aufnahme = nullptr;                       // im SDRAM (640 KB)
 uint32_t audioGesamt = 0;
 int mittelSumme = 0, mittelN = 0;                  // 4 Messwerte zu einem Sample mitteln
+int STIMME_GIGA = 1;                               // 1 = Giga schickt seine Aufnahme; 0 = macht die Mac-App (mac/)
 const char* postFormat = "";                       // Header X-P1-Format beim Hochladen (in Web.ino gesendet)
 String p1Token = "";                               // Zugang zum Server, kommt vom M5 per MQTT (steht nicht im Repo)
 const char* P1_STIMME_URL = "https://minime.love66.app/p1/stimme";
@@ -335,6 +336,7 @@ void sprechtasteUpdate() {
 
 // Aufnahme an den Server
 void stimmeSenden() {
+  if (!STIMME_GIGA) return;                        // die Mac-App nimmt auf und sendet
   if (audioGesamt < MIC_RATE / 3) { Serial.println("Sprachauftrag: zu kurz gesprochen"); return; }
   if (p1Token.length() < 24) { Serial.println("Sprachauftrag: kein Server-Zugang (Token kommt vom M5)"); return; }
   String antwort;
