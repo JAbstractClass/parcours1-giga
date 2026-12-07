@@ -56,6 +56,9 @@ ACCOUNT = os.environ.get("CLAUDE_ACCOUNT", "").strip()
 REPO_URL = os.environ.get("P1_REPO", "git@github.com:JAbstractClass/parcours1-giga.git")
 REPO = os.path.join(BASE, "parcours1")
 DEPLOY_KEY = os.path.join(BASE, ".ssh/parcours1_deploy")
+# Aus dieser Kopie (immer main) laeuft der Dienst selbst (systemd ExecStart). Nach "uebernehmen" wird sie
+# nachgezogen; aendert sich dabei server/jl-parcours/, startet sich der Dienst neu (systemd Restart=always).
+LIVE = os.path.join(BASE, "parcours1-live")
 VOICE = os.environ.get("P1_VOICE", "de-DE-ConradNeural")
 MINUTEN = int(os.environ.get("P1_MINUTEN", "8"))
 MAX_AUDIO = 20 * 16000 * 2      # 20 s bei 16 kHz / 16 Bit
@@ -353,7 +356,26 @@ def uebernehmen(job):
         git("push", "-q", "origin", f":refs/heads/{job['branch']}", check=False)
     job["branch"] = ""
     schritt(job, "Uebernommen: GitHub baut, der Giga holt sich die neue Firmware")
+    selbst_aktualisieren(job)
     return {"ok": True}
+
+
+def selbst_aktualisieren(job):
+    """Live-Kopie auf main bringen; hat sich der Server-Code geaendert, Dienst neu starten."""
+    if not os.path.isdir(os.path.join(LIVE, ".git")):
+        return
+    try:
+        alt = subprocess.run(["git", "rev-parse", "HEAD"], cwd=LIVE, env=GIT_ENV, capture_output=True, text=True).stdout.strip()
+        subprocess.run(["git", "fetch", "-q", "origin"], cwd=LIVE, env=GIT_ENV, check=True, timeout=120)
+        subprocess.run(["git", "reset", "-q", "--hard", "origin/main"], cwd=LIVE, env=GIT_ENV, check=True)
+        diff = subprocess.run(["git", "diff", "--name-only", alt, "HEAD"], cwd=LIVE, env=GIT_ENV, capture_output=True, text=True).stdout
+    except Exception as e:  # noqa: BLE001
+        print(f"Live-Kopie nicht aktualisiert: {e}", flush=True)
+        return
+    if "server/jl-parcours/" in diff:
+        schritt(job, "Server-Code geaendert: Sprachserver startet neu")
+        print("Server-Code geaendert -> Neustart", flush=True)
+        threading.Timer(4, lambda: os._exit(0)).start()   # erst antworten, dann neu starten
 
 
 def verwerfen(job):
