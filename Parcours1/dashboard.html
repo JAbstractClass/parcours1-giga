@@ -835,15 +835,16 @@ const PTS={
  ret:[V(K2.x,K2.y-.85,K2.z),V(-.9,1.2,3.4),V(.2,1.05,4.1),V(1.5,.9,3.9),V(2.0,.78,3.2),V(LIFT_X,.7,LIFT_Z)]
 };
 const TUBE={hA:true,h1:true};                     /* Flexschlaeuche */
+const PTF={w1:true};                              /* Rahmen per Parallel-Transport (Looping) */
 const NORAIL={kw1:true,kw2:true,khA:true,k2h1:true,k2h2:true};   /* Kugel kreist im Trichter */
 const SEG={};
 for(const k in PTS){
   const c=new THREE.CatmullRomCurve3(PTS[k],false,'centripetal',.5);const len=c.getLength();const n=Math.max(30,Math.round(len*14));
-  /* Parallel-Transport-Rahmen: stabil auch im Looping */
+  /* Schienen bleiben aufrecht (Sprossen waagerecht); nur im Looping Parallel-Transport, damit er sich ueberschlagen kann */
   const P=[],T=[],S=[],Nn=[];let side=null;
   for(let i=0;i<=n;i++){const u=i/n,p=c.getPointAt(u),t=c.getTangentAt(u);
-    if(!side){side=t.clone().cross(UP);if(side.lengthSq()<1e-4)side=V(0,0,1);side.normalize();}
-    else{side.addScaledVector(t,-side.dot(t)).normalize();}
+    if(PTF[k]&&side){side.addScaledVector(t,-side.dot(t)).normalize();}
+    else{const sd=t.clone().cross(UP);if(sd.lengthSq()>1e-3)side=sd.normalize();else if(!side)side=V(0,0,1);else side.addScaledVector(t,-side.dot(t)).normalize();}
     const nn=side.clone().cross(t).normalize();if(k!=='lift'&&nn.y<0&&i===0)nn.negate();
     P.push(p);T.push(t);S.push(side.clone());Nn.push(nn);}
   SEG[k]={c,len,n,P,T,S,N:Nn};
@@ -875,9 +876,11 @@ for(const k in SEG){
     mt.compose(f.p.clone().addScaledVector(f.n,-.02),q,V(1,1,1));im.setMatrixAt(i,mt);}
   im.castShadow=true;scene.add(im);tracks.push({mesh:im,kind:'inst',total:cnt,delay:dl});
   /* rote Halter an den Stuetzpunkten */
-  const steps=Math.floor(g.len/2.2);
-  for(let i=1;i<=steps;i++){const f=frameAt(k,g.len*i/(steps+1));const h=new THREE.Mesh(new THREE.BoxGeometry(.36,.3,.7),M.red);h.position.copy(f.p).addScaledVector(f.n,-.2);
-    h.quaternion.setFromUnitVectors(V(1,0,0),V(f.t.x,0,f.t.z).normalize());h.castShadow=true;scene.add(h);build.push({obj:h,delay:1.4+Math.random()*.4,kind:'pop'});}
+  const steps=Math.floor(g.len/1.9);
+  for(let i=1;i<=steps;i++){const f=frameAt(k,g.len*i/(steps+1));if(f.n.y<.75)continue;
+    const sd=f.n.clone().cross(f.t).normalize();basis.makeBasis(f.t,f.n,sd.negate());q.setFromRotationMatrix(basis);
+    const h=new THREE.Mesh(new THREE.BoxGeometry(.3,.2,.62),M.red);h.position.copy(f.p).addScaledVector(f.n,-.16);h.quaternion.copy(q);
+    h.castShadow=true;scene.add(h);build.push({obj:h,delay:1.4+Math.random()*.4,kind:'pop'});}
 }
 
 /* ---------- Kreiseltrichter ---------- */
@@ -886,13 +889,16 @@ const greenDS=M.green.clone();greenDS.side=THREE.DoubleSide;
   const g=new THREE.Group();g.position.copy(F);scene.add(g);
   const b=new THREE.Mesh(new THREE.LatheGeometry(pr,48),greenDS);b.castShadow=true;b.receiveShadow=true;g.add(b);
   const neck=new THREE.Mesh(new THREE.CylinderGeometry(.2,.2,.45,16,1,true),greenDS);neck.position.y=-.5;g.add(neck);
-  const hold=new THREE.Mesh(new THREE.BoxGeometry(.5,.5,.5),M.red);hold.position.set(-1.0,.1,-.4);g.add(hold);
+  const hold=new THREE.Mesh(new THREE.BoxGeometry(.42,.42,.42),M.red);hold.position.set(-1.05,.05,0);g.add(hold);
   build.push({obj:g,delay:1.3+i*.2,kind:'pop'});});
+
+post(K1.x-1.05,K1.z,K1.y-AH,AH);post(K2.x-1.05,K2.z,K2.y);
 
 /* ---------- Quarterpipe (rechts, drei Platten wie am Modell) ---------- */
 {const g=new THREE.Group();g.position.set(3.5,7.25,.6);scene.add(g);
  const base=new THREE.Mesh(new THREE.BoxGeometry(1.4,.08,1.1),M.green);base.position.set(.7,0,0);g.add(base);
- [0,1,2].forEach(i=>{const p=new THREE.Mesh(new THREE.BoxGeometry(.85,.07,1.1),M.green);const a=.12+i*.22;p.rotation.z=a;p.position.set(1.8+i*.78,.1+i*.28,0);p.castShadow=true;g.add(p);});
+ const QR=1.7,QD=.42;[0,1,2].forEach(i=>{const a=(i+.5)*QD,p=new THREE.Mesh(new THREE.BoxGeometry(QR*QD+.02,.07,1.1),M.green);
+   p.rotation.z=a;p.position.set(1.4+QR*Math.sin(a),QR-QR*Math.cos(a),0);p.castShadow=true;g.add(p);});
  build.push({obj:g,delay:2.0,kind:'pop'});}
 
 /* ---------- Kettenaufzug (Kette in der Vorderseite, Mitnehmer fuer die Kugeln) ---------- */
@@ -1054,8 +1060,8 @@ function loop(now){
   const amp=P1.amp||'g';col.setHex(amp==='r'?0xff2a1f:amp==='o'?0xff9500:0x2bff7a);
   const blink=amp==='r'?(now/150|0)%2===0:amp==='o'?(now/1000|0)%2===0:true;
   st.blk=(st.blk??1)+(((blink?1:0))-(st.blk??1))*(1-Math.pow(.000001,dt));
-  ledMats.forEach(m=>{m.emissive.copy(col).multiplyScalar(st.led*st.blk*3);});
-  ledLights.forEach(L=>{L.color.copy(col);L.intensity=st.led*st.blk*22;});
+  ledMats.forEach(m=>{m.emissive.copy(col).multiplyScalar(st.led*st.blk*1.6);});
+  ledLights.forEach(L=>{L.color.copy(col);L.intensity=st.led*st.blk*9;});
   glow.material.color.copy(col);glow.material.opacity=(.3+.1*Math.sin(now/900))*(.4+.6*st.blk);
   if(S&&S.aufzug)st.chain=(st.chain+LIFT_V*dt)%CH_L;
   let ci=0;
@@ -1066,7 +1072,7 @@ function loop(now){
   chain.instanceMatrix.needsUpdate=true;carriers.instanceMatrix.needsUpdate=true;
   while(P1.events.length){const ev=P1.events.shift();if(EVPOS[ev])ring(EVPOS[ev]);}
   for(let i=rings.length-1;i>=0;i--){const r=rings[i];r.t+=dt;const s=.6+r.t*3.6;r.m.scale.set(s,s,s);r.m.material.opacity=Math.max(0,1-r.t/1.1);if(r.t>1.1){scene.remove(r.m);r.m.material.dispose();rings.splice(i,1);}}
-  bloom.strength=.3+st.led*.5;
+  bloom.strength=.22+st.led*.25;
   composer.render();
   /* Schaltpunkte an ihre Teile heften */
   const cw=canvas.clientWidth,ch=canvas.clientHeight;
