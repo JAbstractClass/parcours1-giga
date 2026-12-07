@@ -584,6 +584,7 @@ const ACT=[
    ['stopp_nach','Reflex: nach dem Durchrollen noch offen',0,1000,10,ms]]},
  {t:'Lautsprecher',d:'P15 über 470 Ω oder lauter an M6 über 100 Ω',test:['j','An / Aus'],p:[['laut','Lautstärke',0,100,5,v=>v+' %'],['boost','Verstärkung (lauter, etwas verzerrter)',1,10,1,v=>v===1?'aus':v+'×']]},
  {t:'Licht',d:'Rainbow-LEDs an M1',test:['l','An / Aus'],p:[['led_blink','Status als Blinkcode zeigen']]},
+ {t:'Zusatz-Strom',d:'M5, Buchse ~11 (Plus) / ~10, ca. 7–9 V – per Poti auf 5 V teilen',p:[['zusatz_strom','Ausgang eingeschaltet']]},
  {t:'Überwachung',d:'Störungen und M5Stack-Verbindung',test:['x','Not-Aus'],p:[['stau_s','Kugelstau melden nach',0,300,5,v=>v?v+' s ohne Kugel':'aus'],['m5_waechter','Anlage stoppen, wenn das M5Stack nicht mehr antwortet']]}
 ];
 let CFG={};

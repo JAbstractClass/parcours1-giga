@@ -231,6 +231,32 @@ body.xmas #stage{background:radial-gradient(90% 70% at 50% 40%,#18233a,var(--bg)
 #toast{position:fixed;left:50%;top:calc(16px + env(safe-area-inset-top));z-index:20;background:var(--ink);color:#111;font:600 13px var(--sans);padding:11px 18px;border-radius:20px;opacity:0;visibility:hidden;transform:translate(-50%,-14px);transition:opacity .3s,visibility .3s,transform .5s var(--ease)}
 #toast.show{opacity:1;visibility:visible;transform:translate(-50%,0)}
 
+/* Claude: schwebendes Symbol, solange ein Sprachauftrag laeuft, und Chatfenster */
+#cl{position:fixed;z-index:9;right:18px;bottom:calc(var(--tabh) + 30px + env(safe-area-inset-bottom));width:54px;height:54px;border-radius:50%;display:grid;place-items:center;background:#1f1a17;border:1px solid rgba(217,119,87,.45);box-shadow:0 12px 34px rgba(0,0,0,.55);opacity:0;visibility:hidden;transform:scale(.6);transition:opacity .3s,visibility .3s,transform .4s var(--ease)}
+#cl.show{opacity:1;visibility:visible;transform:none}
+#cl svg{width:30px;height:30px}
+#cl.run svg{animation:clspin 2.4s linear infinite}
+#cl.run::after{content:"";position:absolute;inset:-5px;border-radius:50%;border:2px solid rgba(217,119,87,.55);animation:clpuls 1.6s ease-out infinite}
+#cl b{position:absolute;top:-2px;right:-2px;width:14px;height:14px;border-radius:50%;background:#d97757;border:2px solid var(--bg);display:none}
+#cl.neu b{display:block}
+@keyframes clspin{to{transform:rotate(360deg)}}
+@keyframes clpuls{from{opacity:1;transform:scale(1)}to{opacity:0;transform:scale(1.35)}}
+#clw{position:fixed;z-index:21;right:18px;bottom:calc(var(--tabh) + 94px + env(safe-area-inset-bottom));width:min(400px,calc(100vw - 36px));max-height:min(560px,calc(100dvh - 200px));display:flex;flex-direction:column;border-radius:22px;background:rgba(22,26,34,.94);border:1px solid var(--line);backdrop-filter:blur(22px);-webkit-backdrop-filter:blur(22px);box-shadow:0 24px 60px rgba(0,0,0,.6);opacity:0;visibility:hidden;transform:translateY(14px);transition:opacity .25s,visibility .25s,transform .4s var(--ease)}
+#clw.show{opacity:1;visibility:visible;transform:none}
+#clw header{display:flex;align-items:center;gap:10px;padding:14px 16px;border-bottom:1px solid var(--line);font-weight:600}
+#clw header svg{width:22px;height:22px}
+#clw header small{flex:1;color:var(--muted);font-weight:400;font-size:12px}
+#clw header button{width:30px;height:30px;border-radius:50%;background:var(--card3);font-size:18px;line-height:1}
+#cll{overflow:auto;padding:14px 16px;display:flex;flex-direction:column;gap:10px}
+#cll .q,#cll .a{max-width:88%;padding:9px 13px;border-radius:16px;white-space:pre-wrap;overflow-wrap:anywhere}
+#cll .q{align-self:flex-end;background:var(--blue);border-bottom-right-radius:5px}
+#cll .a{align-self:flex-start;background:var(--card3);border-bottom-left-radius:5px}
+#cll .a.err{background:rgba(255,59,48,.25)}
+#cll .s{font:11px/1.5 var(--mono);color:var(--muted);border-left:2px solid rgba(217,119,87,.5);padding-left:9px;overflow-wrap:anywhere}
+#cll .c{font-size:12px;color:#d97757}
+#cll .leer{color:var(--faint);text-align:center;padding:20px 0}
+@media (min-width:980px){#cl{bottom:24px;right:24px}#clw{bottom:90px;right:24px}}
+
 /* Grosser Bildschirm: Modell links, Inhalt rechts */
 @media (min-width:980px){
   body{display:grid;grid-template-columns:1fr 460px;height:100vh;height:100dvh;overflow:hidden}
@@ -389,6 +415,9 @@ body.xmas #stage{background:radial-gradient(90% 70% at 50% 40%,#18233a,var(--bg)
 </nav>
 <canvas id="snow"></canvas>
 <div id="toast"></div>
+<svg width="0" height="0" style="position:absolute"><symbol id="i-claude" viewBox="0 0 24 24"><path stroke="#d97757" stroke-width="2.6" stroke-linecap="round" fill="none" d="M12 2.5v6M12 15.5v6M2.5 12h6M15.5 12h6M5.3 5.3l4.2 4.2M14.5 14.5l4.2 4.2M18.7 5.3l-4.2 4.2M9.5 14.5l-4.2 4.2"/></symbol></svg>
+<button id="cl" aria-label="Claude-Chat"><svg><use href="#i-claude"/></svg><b></b></button>
+<div id="clw" role="dialog" aria-label="Claude"><header><svg><use href="#i-claude"/></svg>Claude<small id="clst"></small><button id="clx" aria-label="Schliessen">×</button></header><div id="cll"><div class="leer">Noch kein Sprachauftrag.</div></div></div>
 
 <script>
 /* ===================== Daten, Steuerung, Anzeige ===================== */
@@ -557,6 +586,7 @@ const ACT=[
    ['stopp_nach','Reflex: nach dem Durchrollen noch offen',0,1000,10,ms]]},
  {t:'Lautsprecher',d:'P15 über 470 Ω oder lauter an M6 über 100 Ω',test:['j','An / Aus'],p:[['laut','Lautstärke',0,100,5,v=>v+' %'],['boost','Verstärkung (lauter, etwas verzerrter)',1,10,1,v=>v===1?'aus':v+'×']]},
  {t:'Licht',d:'Rainbow-LEDs an M1',test:['l','An / Aus'],p:[['led_blink','Status als Blinkcode zeigen']]},
+ {t:'Zusatz-Strom',d:'M5, Buchse ~11 (Plus) / ~10, ca. 7–9 V – per Poti auf 5 V teilen',p:[['zusatz_strom','Ausgang eingeschaltet']]},
  {t:'Überwachung',d:'Störungen und M5Stack-Verbindung',test:['x','Not-Aus'],p:[['stau_s','Kugelstau melden nach',0,300,5,v=>v?v+' s ohne Kugel':'aus'],['m5_waechter','Anlage stoppen, wenn das M5Stack nicht mehr antwortet']]}
 ];
 let CFG={};
@@ -700,6 +730,58 @@ poll();setInterval(poll,300);   /* ~3x pro Sekunde: Sensor wirkt live */
 })();
 </script>
 
+<script>
+/* ===================== Claude: Sprachauftraege live mitlesen =====================
+   Fragt direkt den Sprach-Server (nicht den Giga) nach dem neuesten Auftrag. Laeuft einer,
+   erscheint das Claude-Symbol; ein Tipp darauf oeffnet den Chat mit Frage, Zwischenschritten und Antwort. */
+(()=>{
+const SRV='https://minime.love66.app/p1',$=id=>document.getElementById(id);
+const btn=$('cl'),win=$('clw'),list=$('cll'),st=$('clst');
+const JOBS={},ORD=[];let cur='',offen=false,zeigBis=0;
+const TXT={hoert:'hört zu …',denkt:'denkt nach …',fertig:'fertig',fehler:'Fehler'};
+const lauf=j=>!!j&&(j.status==='hoert'||j.status==='denkt');
+const el=(c,t)=>{const d=document.createElement('div');d.className=c;d.textContent=t;return d;};
+function malen(){
+  if(!ORD.length)return;
+  const unten=list.scrollHeight-list.scrollTop-list.clientHeight<40;
+  list.textContent='';
+  for(const id of ORD){const j=JOBS[id];
+    if(j.frage)list.append(el('q',j.frage));
+    for(const s of j.schritte)list.append(el('s',s));
+    if(j.antwort)list.append(el('a'+(j.status==='fehler'?' err':''),j.antwort));
+    else if(lauf(j))list.append(el('s',TXT[j.status]));
+    if(j.aenderung)list.append(el('c','Änderung: '+j.aenderung+' · am Panel C = übernehmen, A = verwerfen'));}
+  if(unten)list.scrollTop=list.scrollHeight;
+}
+function anzeigen(){
+  const j=JOBS[cur],r=lauf(j);
+  btn.classList.toggle('run',r);
+  btn.classList.toggle('show',offen||r||Date.now()<zeigBis);
+  st.textContent=j?(TXT[j.status]||j.status):'';
+}
+async function holen(id){
+  const j=JOBS[id];
+  try{const r=await fetch(SRV+'/job/'+id+'?ab='+j.schritte.length,{cache:'no-store'});if(!r.ok)return;const d=await r.json();
+    const war=lauf(j);
+    j.status=d.status;j.frage=d.frage;j.schritte.push(...d.schritte);j.antwort=d.antwort;j.aenderung=d.aenderung;
+    if(war&&!lauf(j)){zeigBis=Date.now()+120000;if(!offen)btn.classList.add('neu');}
+    malen();}catch(x){}
+}
+async function poll(){
+  try{const r=await fetch(SRV+'/aktuell',{cache:'no-store'});if(r.ok){const d=await r.json();
+    if(d.id&&!JOBS[d.id]&&(lauf(d)||d.alter<120)){
+      JOBS[d.id]={status:d.status,frage:'',schritte:[],antwort:'',aenderung:''};ORD.push(d.id);
+      while(ORD.length>10)delete JOBS[ORD.shift()];
+      cur=d.id;if(!lauf(d))zeigBis=Date.now()+(120-d.alter)*1000;}}}catch(x){}
+  if(cur&&JOBS[cur]&&(lauf(JOBS[cur])||!JOBS[cur].antwort))await holen(cur);
+  anzeigen();
+  setTimeout(poll,lauf(JOBS[cur])||offen?1000:2500);
+}
+btn.onclick=()=>{offen=!offen;win.classList.toggle('show',offen);btn.classList.remove('neu');if(offen){malen();list.scrollTop=list.scrollHeight;}anzeigen();};
+$('clx').onclick=()=>{offen=false;win.classList.remove('show');anzeigen();};
+poll();
+})();
+</script>
 <script type="module">
 /* ===================== 3D-Nachbau Parcours 1 (fischertechnik PROFI Dynamic XXL, nach Fotos der Anlage) ===================== */
 const frame=document.getElementById('load');

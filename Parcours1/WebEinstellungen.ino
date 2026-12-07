@@ -29,6 +29,7 @@ Param PARAMS[] = {
   {"m5_waechter", &M5_WAECHTER,       0,   1,     0},
   {"mic_gain",    &MIC_GAIN,          1,   32,    0},
   {"stimme_giga", &STIMME_GIGA,       0,   1,     0},
+  {"zusatz_strom",&ZUSATZ_STROM,      0,   1,     0},
   {"laut",        &LAUTSTAERKE,       0,   100,   0},
   {"boost",       &VERSTAERKUNG,      1,   10,    0},
 };
@@ -38,6 +39,7 @@ bool einstGeladen = false;
 
 // Aenderungen sofort wirken lassen (laufender Aufzug, Stellung der Stoppstelle)
 void einstAnwenden() {
+  zusatzStromSetzen();
   if (aufzugAn) { int v = AUFZUG_PWM; motor(AUFZUG_A, AUFZUG_B, AUFZUG_UMKEHREN ? -v : v); }
   servoWinkel(stoppOffen ? STOPP_AUF : STOPP_ZU);
 }

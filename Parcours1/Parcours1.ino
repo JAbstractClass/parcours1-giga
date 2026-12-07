@@ -56,6 +56,12 @@ const int N_SENSOR = 1;
 // D15 liefert das Audiosignal als schnelle PWM. Teilt sich der Timer mit einem Motor-Pin, laeuft dessen PWM
 // waehrend der Musik ebenfalls schnell; nach der Musik wird der Takt wieder auf 500 Hz gesetzt.
 const int LAUTSPR_A = 15;      // PWM
+// Zusatz-Strom an M5 (Buchse ~11 gegen ~10): Motortreiber gibt dort die Motorspannung (ca. 7-9 V) aus.
+// Wird extern per Poti auf 5 V heruntergeteilt (Versorgung fuer Sensoren). Schaltbar: Einstellung zusatz_strom.
+const int ZUSATZ_A = 11;       // HIGH = Plus an Buchse ~11
+const int ZUSATZ_B = 10;       // bleibt LOW
+int ZUSATZ_STROM = 1;
+void zusatzStromSetzen() { digitalWrite(ZUSATZ_B, LOW); digitalWrite(ZUSATZ_A, ZUSATZ_STROM ? HIGH : LOW); }
 // Fuer deutlich mehr Lautstaerke: Lautsprecher stattdessen an M6 (Buchsen D12/D13) mit ca. 100 Ohm in Reihe.
 // Dort treibt der Motortreiber ihn mit 9 V. Beide Ausgaenge spielen gleichzeitig.
 const int LAUTSPR_M6 = 13;     // PWM (Timer TIM12)
@@ -569,6 +575,7 @@ void setup() {
   tasterInit(tL);
   tasterInit(tM);
   tasterInit(tR);
+  pinMode(ZUSATZ_A, OUTPUT); pinMode(ZUSATZ_B, OUTPUT); zusatzStromSetzen();
   for (int i = 0; i < N_SENSOR; i++) pinMode(SENSOR_PINS[i], INPUT_PULLUP);
   attachInterrupt(digitalPinToInterrupt(SENSOR_PINS[0]), stossIsr, CHANGE);
   pinMode(LAUTSPR_A, OUTPUT); lautsprecherStill();
