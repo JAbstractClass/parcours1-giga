@@ -144,25 +144,63 @@ def senden(pcm, status):
         log("senden fehlgeschlagen", e)
 
 
+VORLAUF_S = 1.0        # so viel vor der Tastenmeldung mitnehmen (die Meldung kommt verzoegert)
+LOSLASSEN_S = 0.6      # erst wenn die Taste so lange sicher als losgelassen gemeldet wird, ist Schluss
+NACHLAUF_S = 0.5       # danach noch aufnehmen, damit das Satzende nicht fehlt
+MAX_S = 30
+
+
 def aufnahme_lauf():
-    teile, stream = [], None
+    """Das Mikrofon laeuft durchgehend in einen Rueckspeicher (VORLAUF_S). Beim Druecken wird er
+    vorne angehaengt -> der Satzanfang fehlt nie. Ende nur bei sicher gemeldetem Loslassen:
+    fehlender Status (MQTT-Aussetzer) zaehlt nicht als Loslassen."""
+    vor = int(RATE * VORLAUF_S)
+    rueck, rueckN = [], [0]
+    auf = {"an": False, "teile": []}
+    alock = threading.Lock()
+
+    def cb(d, n, t, s):
+        c = d[:, 0].copy()
+        with alock:
+            if auf["an"]:
+                auf["teile"].append(c)
+            rueck.append(c); rueckN[0] += len(c)
+            while rueck and rueckN[0] - len(rueck[0]) >= vor:
+                rueckN[0] -= len(rueck.pop(0))
+
+    while True:
+        try:
+            stream = sd.InputStream(samplerate=RATE, channels=1, dtype="int16", blocksize=800, callback=cb)
+            stream.start()
+            break
+        except Exception as e:  # noqa: BLE001
+            log("Mikrofon startet nicht", e); time.sleep(3)
+
+    start, los_seit = 0.0, None
     while True:
         with lock:
-            sprechen = zustand["sprechen"] and time.time() - zustand["statusZeit"] < 2
-            status = zustand["status"]
-        if sprechen and stream is None:
-            teile = []
-            stream = sd.InputStream(samplerate=RATE, channels=1, dtype="int16",
-                                    callback=lambda d, n, t, s: teile.append(d.copy()))
-            stream.start()
-            log("Aufnahme an")
-        elif not sprechen and stream is not None:
-            time.sleep(0.25)                      # Satzende nicht abschneiden
-            stream.stop(); stream.close(); stream = None
-            pcm = np.concatenate(teile).astype("<i2").tobytes() if teile else b""
-            log("Aufnahme aus", len(pcm) // 2 / RATE, "s")
-            if len(pcm) >= RATE // 3 * 2:
-                threading.Thread(target=senden, args=(pcm, status), daemon=True).start()
+            frisch = time.time() - zustand["statusZeit"] < 2
+            sprechen, status = zustand["sprechen"], zustand["status"]
+        if not auf["an"]:
+            if frisch and sprechen:
+                with alock:
+                    auf["teile"] = list(rueck); auf["an"] = True
+                start, los_seit = time.time(), None
+                log("Aufnahme an")
+        else:
+            if frisch and not sprechen:
+                los_seit = los_seit or time.time()
+            elif frisch and sprechen:
+                los_seit = None                   # kurzer Aussetzer: weiter aufnehmen
+            if (los_seit and time.time() - los_seit >= LOSLASSEN_S) or time.time() - start > MAX_S:
+                time.sleep(NACHLAUF_S)
+                with alock:
+                    auf["an"] = False; teile = auf["teile"]; auf["teile"] = []
+                pcm = np.concatenate(teile).astype("<i2").tobytes() if teile else b""
+                log("Aufnahme aus", round(len(pcm) / 2 / RATE, 1), "s")
+                if len(pcm) >= RATE:
+                    threading.Thread(target=senden, args=(pcm, status), daemon=True).start()
+                los_seit = None
         time.sleep(0.05)
 
 
@@ -197,6 +235,18 @@ def proxy_lauf():
             pass
 
         def weiter(self, methode):
+            if methode == "GET" and self.path.startswith("/status"):
+                with lock:                        # frischen Status aus dem Speicher: entlastet den Giga
+                    text, alter = zustand["status"], time.time() - zustand["statusZeit"]
+                if text and alter < 0.6:
+                    daten = text.encode()
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(daten)))
+                    self.send_header("Cache-Control", "no-store")
+                    self.end_headers()
+                    self.wfile.write(daten)
+                    return
             n = int(self.headers.get("Content-Length") or 0)
             body = self.rfile.read(n) if n else None
             req = urllib.request.Request(giga_url(self.path), data=body, method=methode)
@@ -210,6 +260,8 @@ def proxy_lauf():
                 daten, code, typ = e.read(), e.code, e.headers.get("Content-Type", "text/plain")
             except OSError as e:
                 daten, code, typ = f"Giga nicht erreichbar: {e}".encode(), 502, "text/plain; charset=utf-8"
+            if code == 200 and self.path.startswith("/status"):
+                status_neu(daten.decode("utf-8", "replace"))
             self.send_response(code)
             self.send_header("Content-Type", typ)
             self.send_header("Content-Length", str(len(daten)))
