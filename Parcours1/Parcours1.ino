@@ -274,6 +274,7 @@ const uint32_t AUDIO_MAX = 20UL * MIC_RATE;      // hoechstens 20 s
 int16_t* aufnahme = nullptr;                       // im SDRAM (640 KB)
 uint32_t audioGesamt = 0;
 int mittelSumme = 0, mittelN = 0;                  // 4 Messwerte zu einem Sample mitteln
+const char* postFormat = "";                       // Header X-P1-Format beim Hochladen (in Web.ino gesendet)
 String p1Token = "";                               // Zugang zum Server, kommt vom M5 per MQTT (steht nicht im Repo)
 const char* P1_STIMME_URL = "https://minime.love66.app/p1/stimme";
 String claudeOk = "";                              // "<job>:ja" / "<job>:nein" vom M5, wird per HTTPS an den Server gegeben

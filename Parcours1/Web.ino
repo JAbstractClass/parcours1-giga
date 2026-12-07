@@ -116,7 +116,6 @@ int httpsAbruf(const String& url, mbed::Callback<void(const char*, uint32_t)> cb
 
 // HTTPS-POST mit beliebigem Inhalt (Sprachaufnahme an jl-parcours). Antwort-Text in 'antwort'.
 String* postZiel = nullptr;
-const char* postFormat = "";       // z. B. "s16le-16000" fuer die Sprachaufnahme
 int httpsSenden(const char* url, const uint8_t* daten, size_t n, String& antwort) {
   zeitSicherstellen();
   static String ca = String(ISRG_ROOT_X1_PEM) + ISRG_ROOT_X2_PEM;   // minime.love66.app: Kette ueber ISRG Root X2
