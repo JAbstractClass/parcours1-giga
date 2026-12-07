@@ -14,6 +14,7 @@ import re
 import socket
 import threading
 import time
+import urllib.error
 import urllib.request
 
 import numpy as np
@@ -172,6 +173,50 @@ def einst_halten():
         time.sleep(30)
 
 
+PROXY_PORT = 47910
+
+
+def proxy_lauf():
+    """Das Fenster laedt von 127.0.0.1, die App holt die Seiten beim Giga. Direkt per http:// ins
+    lokale Netz laedt die Anzeige (WebKit) unter macOS nicht - das Fenster bliebe weiss."""
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    class H(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def log_message(self, *a):
+            pass
+
+        def weiter(self, methode):
+            n = int(self.headers.get("Content-Length") or 0)
+            body = self.rfile.read(n) if n else None
+            req = urllib.request.Request(giga_url(self.path), data=body, method=methode)
+            for k in ("Content-Type",):
+                if self.headers.get(k):
+                    req.add_header(k, self.headers[k])
+            try:
+                with urllib.request.urlopen(req, timeout=10) as r:
+                    daten, code, typ = r.read(), r.status, r.headers.get("Content-Type", "text/plain")
+            except urllib.error.HTTPError as e:
+                daten, code, typ = e.read(), e.code, e.headers.get("Content-Type", "text/plain")
+            except OSError as e:
+                daten, code, typ = f"Giga nicht erreichbar: {e}".encode(), 502, "text/plain; charset=utf-8"
+            self.send_response(code)
+            self.send_header("Content-Type", typ)
+            self.send_header("Content-Length", str(len(daten)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(daten)
+
+        def do_GET(self):
+            self.weiter("GET")
+
+        def do_POST(self):
+            self.weiter("POST")
+
+    ThreadingHTTPServer(("127.0.0.1", PROXY_PORT), H).serve_forever()
+
+
 def main():
     global TOKEN
     TOKEN = token()
@@ -181,18 +226,10 @@ def main():
         log("Mikrofon", "ok" if np.abs(probe).max() > 0 else "STUMM - Zugriff in Systemeinstellungen > Datenschutz > Mikrofon erlauben")
     except Exception as e:  # noqa: BLE001
         log("Mikrofon Fehler", e)
-    for f in (mqtt_lauf, http_lauf, aufnahme_lauf, einst_halten):
+    for f in (mqtt_lauf, http_lauf, aufnahme_lauf, einst_halten, proxy_lauf):
         threading.Thread(target=f, daemon=True).start()
-    fenster = webview.create_window("Parcours 1", giga_url("/"), width=1280, height=820, min_size=(420, 600))
-
-    def ip_folgen():                              # bekommt der Giga eine andere Adresse, Fenster nachziehen
-        geladen = giga_url("/")
-        while True:
-            time.sleep(3)
-            if giga_url("/") != geladen:
-                geladen = giga_url("/"); fenster.load_url(geladen)
-
-    threading.Thread(target=ip_folgen, daemon=True).start()
+    time.sleep(0.3)
+    webview.create_window("Parcours 1", f"http://127.0.0.1:{PROXY_PORT}/", width=1280, height=820, min_size=(420, 600))
     webview.start()
     giga_einst("stimme_giga", 1)                  # beim Beenden: Giga sendet wieder selbst
     log("Ende")
