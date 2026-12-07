@@ -501,7 +501,7 @@ setInterval(tick,200);
 setInterval(()=>{
   $('k_run').textContent=dur((runMs+(runSince?Date.now()-runSince:0))/1000);
   if(up)$('k_up').textContent=dur(up.v+(Date.now()-up.at)/1000);
-  const ok=Date.now()-lastOk<4000;B.classList.toggle('live',ok);B.classList.toggle('lost',!ok&&!!lastOk);
+  const ok=Date.now()-lastOk<10000;   /* erst nach 10 s ohne Antwort 'Getrennt' (sonst flackert es, wenn der Giga kurz mit MQTT beschaeftigt ist) */B.classList.toggle('live',ok);B.classList.toggle('lost',!ok&&!!lastOk);
   const a=P1.amp,S=P1.S;
   $('conn').textContent=!ok?(lastOk?'Getrennt':'Verbinde …'):a==='r'?(S&&S.notaus?'Not-Aus':'Fehler'):a==='o'?'Verbunden · kein Internet':'Verbunden · gerade aktualisiert';
   if(!ok&&lastOk){B.classList.remove('run');if(ota)head('Update läuft','Neue Software wird installiert · ca. 30 s');else head('Getrennt','Giga nicht erreichbar · bist du im Hotspot?');}
@@ -509,7 +509,7 @@ setInterval(()=>{
 },1000);
 
 /* Kommunikation */
-async function get(u){const t=performance.now();const r=await fetch(u,{cache:'no-store'});const j=await r.json();lat=Math.round(performance.now()-t);lastOk=Date.now();return j;}
+async function get(u){const t=performance.now();const r=await fetch(u,{cache:'no-store',signal:AbortSignal.timeout?AbortSignal.timeout(8000):undefined});const j=await r.json();lat=Math.round(performance.now()-t);lastOk=Date.now();return j;}
 async function poll(){if(polling)return;polling=true;try{render(await get('/status'));}catch(e){}polling=false;}
 const QB={a:'qb_a',s:'qb_s',l:'qb_l',x:'qb_x'};
 async function cmd(c){
