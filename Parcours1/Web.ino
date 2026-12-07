@@ -364,15 +364,6 @@ void webLoop() {
     antwort(c, "text/html; charset=utf-8", html);
   } else if (pfad.startsWith("/status")) {
     antwort(c, "application/json", statusJson());
-  } else if (pfad.startsWith("/mtest")) {
-    // TEMP: einzelnen Pin als Motor-Vollgas treiben, um den freien M5-Ausgang zu finden.
-    // /mtest?p=10 -> Pin 10 auf 255, alle anderen Testkandidaten auf 0. /mtest?off=1 -> alles aus.
-    static const int kand[] = {10,11,14,20,21,22,23,24,25,26,27};
-    int pin = param(pfad, "p").toInt();
-    for (unsigned i=0;i<sizeof(kand)/sizeof(kand[0]);i++){ pinMode(kand[i],OUTPUT); analogWrite(kand[i],0); }
-    if (param(pfad,"off") != "1" && pin>0){ pinMode(pin,OUTPUT); analogWrite(pin,255); }
-    String j = "{\"pin\":"; j += pin; j += ",\"off\":"; j += (param(pfad,"off")=="1")?"true":"false"; j += "}";
-    antwort(c, "application/json", j);
   } else if (pfad.startsWith("/cmd")) {
     String cm = param(pfad, "c");
     if (cm.length() == 1 && strchr("awhslxvj", cm[0])) befehl(cm[0]);
