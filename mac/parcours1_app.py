@@ -37,10 +37,18 @@ def log(*t):
 
 
 def token():
-    """Server-Zugang aus M5Panel/secrets.h (liegt nicht im Repo)."""
-    with open(os.path.join(REPO, "M5Panel", "secrets.h"), encoding="utf-8") as f:
-        m = re.search(r'#define\s+P1_TOKEN\s+"([^"]+)"', f.read())
-    return m.group(1) if m else ""
+    """Server-Zugang: von app_bauen.sh nach ~/Library/Application Support/Parcours1/token kopiert
+    (aus M5Panel/secrets.h, liegt nicht im Repo). Die App darf den Schreibtisch-Ordner nicht lesen."""
+    for pfad in (os.path.expanduser("~/Library/Application Support/Parcours1/token"),
+                 os.path.join(REPO, "M5Panel", "secrets.h")):
+        try:
+            with open(pfad, encoding="utf-8") as f:
+                t = f.read()
+        except OSError:
+            continue
+        m = re.search(r'#define\s+P1_TOKEN\s+"([^"]+)"', t)
+        return m.group(1) if m else t.strip()
+    return ""
 
 
 def giga_url(pfad=""):
@@ -168,6 +176,11 @@ def main():
     global TOKEN
     TOKEN = token()
     log("Start, Token", "ok" if len(TOKEN) >= 24 else "FEHLT")
+    try:                                          # Mikrofon einmal kurz oeffnen: macOS fragt dann gleich beim Start
+        probe = sd.rec(int(RATE * 0.3), samplerate=RATE, channels=1, dtype="int16"); sd.wait()
+        log("Mikrofon", "ok" if np.abs(probe).max() > 0 else "STUMM - Zugriff in Systemeinstellungen > Datenschutz > Mikrofon erlauben")
+    except Exception as e:  # noqa: BLE001
+        log("Mikrofon Fehler", e)
     for f in (mqtt_lauf, http_lauf, aufnahme_lauf, einst_halten):
         threading.Thread(target=f, daemon=True).start()
     fenster = webview.create_window("Parcours 1", giga_url("/"), width=1280, height=820, min_size=(420, 600))
