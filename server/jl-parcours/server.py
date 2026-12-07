@@ -10,7 +10,8 @@
 # Aenderungen bleiben auf dem Branch, bis am M5 "uebernehmen" gedrueckt wird; dann
 # landen sie auf main, GitHub Actions baut, der Giga holt sich die Firmware selbst.
 #
-#   POST /stimme              rohes Audio u8 8 kHz mono (auch chunked) -> {"id"}
+#   POST /stimme              rohes Audio (auch chunked) -> {"id"}; Header X-P1-Format: s16le-16000 (neu),
+#                             ohne Header u8 8 kHz mono (alt)
 #                             Header X-P1-Status: aktueller Zustand der Anlage (JSON vom Giga), optional
 #   POST /text                {"text"} (zum Testen ohne Mikrofon)      -> {"id"}
 #   GET  /job/<id>?ab=<n>     -> {status, frage, schritte[n:], n, antwort, aenderung, aktionen, fehler}
@@ -37,6 +38,7 @@ import shutil
 import subprocess
 import threading
 import time
+import wave
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -56,7 +58,7 @@ REPO = os.path.join(BASE, "parcours1")
 DEPLOY_KEY = os.path.join(BASE, ".ssh/parcours1_deploy")
 VOICE = os.environ.get("P1_VOICE", "de-DE-ConradNeural")
 MINUTEN = int(os.environ.get("P1_MINUTEN", "8"))
-MAX_AUDIO = 30 * 8000          # 30 s
+MAX_AUDIO = 20 * 16000 * 2      # 20 s bei 16 kHz / 16 Bit
 
 if len(TOKEN) < 24:
     raise SystemExit("P1_TOKEN fehlt in /etc/jl-parcours.env")
@@ -116,22 +118,33 @@ def repo_bereit():
 
 
 # ---------- Sprache ----------
-def stt(u8):
-    """u8 8 kHz -> s16 16 kHz -> Whisper ueber jl-minime."""
-    x = (np.frombuffer(u8, dtype=np.uint8).astype(np.float32) - 128.0) / 128.0
+def audio_lesen(roh, fmt):
+    """Aufnahme vom Giga als float -1..1 bei 16 kHz. Formate: s16le-16000 (neu) oder u8 8 kHz (alt)."""
+    if fmt == "s16le-16000":
+        return np.frombuffer(roh[: len(roh) // 2 * 2], dtype="<i2").astype(np.float32) / 32768.0, 16000
+    return (np.frombuffer(roh, dtype=np.uint8).astype(np.float32) - 128.0) / 128.0, 8000
+
+
+def stt(roh, fmt=""):
+    """Aufnahme -> Stoerspitzen/Brummen weg -> s16 16 kHz -> Whisper ueber jl-minime."""
+    x, rate = audio_lesen(roh, fmt)
     if x.size >= 5:
-        # Stoerspitzen vom Analogeingang (WLAN/Motoren) entfernen: Median ueber 5 Samples
-        st = np.lib.stride_tricks.sliding_window_view(np.pad(x, 2, mode="edge"), 5)
+        # Stoerspitzen vom Analogeingang (WLAN/Motoren) entfernen: Median (bei 16 kHz kuerzer, schont Konsonanten)
+        n = 3 if rate == 16000 else 5
+        st = np.lib.stride_tricks.sliding_window_view(np.pad(x, n // 2, mode="edge"), n)
         x = np.median(st, axis=1).astype(np.float32)
         # Gleichanteil und Brummen unter ~80 Hz weg (einfacher Hochpass)
-        y = np.empty_like(x); a = 0.94; prev_x = prev_y = 0.0
+        y = np.empty_like(x); a = 0.97 if rate == 16000 else 0.94; prev_x = prev_y = 0.0
         for i, v in enumerate(x):
             prev_y = a * (prev_y + v - prev_x); prev_x = v; y[i] = prev_y
         x = y
     pk = float(np.percentile(np.abs(x), 99.0)) if x.size else 0
     if pk > 1e-4:
         x = np.clip(x * (0.7 / pk), -1, 1)
-    x16 = np.interp(np.arange(x.size * 2) / 2.0, np.arange(x.size), x) if x.size else x
+    if rate == 8000 and x.size:
+        x16 = np.interp(np.arange(x.size * 2) / 2.0, np.arange(x.size), x)
+    else:
+        x16 = x
     pcm = (np.clip(x16, -1, 1) * 32000).astype("<i2").tobytes()
     req = urllib.request.Request(MINIME_URL, data=pcm, method="POST",
                                  headers={"Content-Type": "application/octet-stream", "X-Minime-Token": MINIME_TOKEN})
@@ -211,7 +224,7 @@ def arbeiten(job, audio):
     try:
         if audio is not None:
             schritt(job, "Spracherkennung ...")
-            job["frage"] = stt(audio)
+            job["frage"] = stt(*audio)
             if not job["frage"]:
                 raise RuntimeError("Ich habe nichts verstanden.")
             schritt(job, "Verstanden: " + job["frage"])
@@ -425,15 +438,18 @@ class Handler(BaseHTTPRequestHandler):
         if not self.authed():
             return
         if self.path == "/stimme":
+            fmt = self.headers.get("X-P1-Format", "")
             audio = self.body(MAX_AUDIO)
             if not audio or len(audio) < 2400:
                 return self.send_json(400, {"fehler": "Aufnahme zu kurz oder zu lang"})
-            try:                                  # letzte Aufnahme behalten (zum Pruefen von Pegel/Rauschen)
-                with open(os.path.join(BASE, "letzte_aufnahme.u8"), "wb") as f:
-                    f.write(audio)
-            except OSError:
+            try:                                  # letzte Aufnahme als WAV behalten (zum Anhoeren/Pruefen)
+                x, rate = audio_lesen(audio, fmt)
+                with wave.open(os.path.join(BASE, "letzte_aufnahme.wav"), "wb") as w:
+                    w.setnchannels(1); w.setsampwidth(2); w.setframerate(rate)
+                    w.writeframes((np.clip(x, -1, 1) * 32767).astype("<i2").tobytes())
+            except Exception:  # noqa: BLE001
                 pass
-            return self.send_json(200, {"id": neuer_job(audio=audio, zustand=self.headers.get("X-P1-Status", ""))})
+            return self.send_json(200, {"id": neuer_job(audio=(audio, fmt), zustand=self.headers.get("X-P1-Status", ""))})
         if self.path == "/text":
             b = self.body(16 * 1024)
             try:

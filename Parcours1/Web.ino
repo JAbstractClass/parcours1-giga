@@ -116,6 +116,7 @@ int httpsAbruf(const String& url, mbed::Callback<void(const char*, uint32_t)> cb
 
 // HTTPS-POST mit beliebigem Inhalt (Sprachaufnahme an jl-parcours). Antwort-Text in 'antwort'.
 String* postZiel = nullptr;
+const char* postFormat = "";       // z. B. "s16le-16000" fuer die Sprachaufnahme
 int httpsSenden(const char* url, const uint8_t* daten, size_t n, String& antwort) {
   zeitSicherstellen();
   static String ca = String(ISRG_ROOT_X1_PEM) + ISRG_ROOT_X2_PEM;   // minime.love66.app: Kette ueber ISRG Root X2
@@ -125,6 +126,7 @@ int httpsSenden(const char* url, const uint8_t* daten, size_t n, String& antwort
   req->set_header("X-P1-Token", p1Token.c_str());
   req->set_header("X-P1-Status", statusJson().c_str());
   req->set_header("Content-Type", "application/octet-stream");
+  if (postFormat[0]) req->set_header("X-P1-Format", postFormat);
   HttpResponse* rsp = req->send(daten, n);
   int code;
   if (!rsp) { code = req->get_error(); if (code >= 0) code = -1; }
@@ -396,8 +398,9 @@ void webLoop() {
     // Test der Verbindung zum Sprach-Server ohne Mikrofon: 1 s Stille hochladen (ergibt "nichts verstanden")
     antwort(c, "text/plain; charset=utf-8", "Testaufnahme wird gesendet");
     c.stop();
-    for (uint32_t i = 0; i < 8000; i++) aufnahme[i] = 128 + (i % 7) - 3;
-    audioGesamt = 8000;
+    if (!aufnahme) return;
+    for (uint32_t i = 0; i < MIC_RATE; i++) aufnahme[i] = (i % 7) - 3;
+    audioGesamt = MIC_RATE;
     stimmeSenden();
     return;
   } else if (pfad.startsWith("/lampe")) {

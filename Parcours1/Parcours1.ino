@@ -21,6 +21,7 @@
 
 #include <Servo.h>
 #include <Arduino_AdvancedAnalog.h>
+#include "SDRAM.h"
 #include "Typen.h"
 #include <mbed.h>
 #include <WiFi.h>   // hier, damit die Arduino-Prototypen fuer Web.ino WiFiClient kennen
@@ -257,20 +258,22 @@ void sensorUpdate() {
 }
 
 // ---------- Sprechtaste und Mikrofon ----------
-// Das Mikrofon an A7 wird per DMA mit 8 kHz gelesen (Arduino_AdvancedAnalog), unabhaengig davon,
-// wie lange ein loop-Durchlauf dauert (Puffer fuer 2 s). Solange die Sprechtaste gehalten wird,
-// sammelt der Giga die Aufnahme in seinem Speicher (max. 30 s). Beim Loslassen schickt er sie per
-// HTTPS an den Server (jl-parcours): dort Spracherkennung und Claude. Das M5 fragt den Server selbst
-// nach dem neuesten Auftrag und zeigt die Antwort an - der Giga schickt dem M5 dafuer nichts.
+// Das Mikrofon an A7 wird per DMA mit 64 kHz gelesen (Arduino_AdvancedAnalog), je 4 Messwerte werden
+// gemittelt -> 16 kHz (die Rate, mit der Whisper arbeitet) mit weniger Rauschen. Gespeichert wird mit
+// 16 Bit im externen SDRAM des Giga (max. 20 s), damit nichts uebersteuert oder zu grob wird.
+// Beim Loslassen der Sprechtaste geht die Aufnahme per HTTPS an den Server (jl-parcours): dort
+// Spracherkennung und Claude. Das M5 fragt den Server selbst nach dem neuesten Auftrag.
 AdvancedADC mikro(MIKROFON);
 bool mikroAn = false, sprechen = false;
-int MIC_GAIN = 6;                                  // Verstaerkung vor der Wandlung auf 8 Bit
+int MIC_GAIN = 4;                                  // 4 = unveraendert (12 Bit auf 16 Bit), groesser = lauter
 int micPP = 0, micMitte = 0;
 float micDc = 2048;                                // laufender Mittelwert (Gleichanteil)
 int micMin = 4095, micMax = 0; unsigned long micT = 0, micSum = 0, micN = 0;
-const uint32_t AUDIO_MAX = 30UL * 8000;            // hoechstens 30 s
-uint8_t aufnahme[AUDIO_MAX];
+const uint32_t MIC_RATE = 16000;
+const uint32_t AUDIO_MAX = 20UL * MIC_RATE;      // hoechstens 20 s
+int16_t* aufnahme = nullptr;                       // im SDRAM (640 KB)
 uint32_t audioGesamt = 0;
+int mittelSumme = 0, mittelN = 0;                  // 4 Messwerte zu einem Sample mitteln
 String p1Token = "";                               // Zugang zum Server, kommt vom M5 per MQTT (steht nicht im Repo)
 const char* P1_STIMME_URL = "https://minime.love66.app/p1/stimme";
 String claudeOk = "";                              // "<job>:ja" / "<job>:nein" vom M5, wird per HTTPS an den Server gegeben
@@ -287,15 +290,17 @@ void claudeOkSenden() {
 }
 
 void mikroSetup() {
-  mikroAn = mikro.begin(AN_RESOLUTION_12, 8000, 256, 64);
-  Serial.println(mikroAn ? "Mikrofon A7: 8 kHz" : "Mikrofon A7: AdvancedADC startet nicht");
+  SDRAM.begin();
+  aufnahme = (int16_t*)SDRAM.malloc(AUDIO_MAX * sizeof(int16_t));
+  mikroAn = aufnahme && mikro.begin(AN_RESOLUTION_12, MIC_RATE * 4, 512, 64);   // Puffer fuer 0,5 s
+  Serial.println(mikroAn ? "Mikrofon A7: 64 kHz, gemittelt auf 16 kHz / 16 Bit" : "Mikrofon A7: startet nicht (ADC oder SDRAM)");
 }
 
 void sprechtasteUpdate() {
   gedrueckt(tL);                                   // Entprellung weiterlaufen lassen
   bool g = tL.zustand != tL.ruhe;
   if (g && !sprechen) {
-    sprechen = true; audioGesamt = 0;
+    sprechen = true; audioGesamt = 0; mittelSumme = 0; mittelN = 0;
     Serial.println("Sprechtaste gedrueckt");
   }
   if (mikroAn) {
@@ -304,11 +309,13 @@ void sprechtasteUpdate() {
       for (size_t i = 0; i < buf.size(); i++) {
         int v = buf[i];
         micMin = min(micMin, v); micMax = max(micMax, v); micSum += v; micN++;
-        micDc += (v - micDc) * 0.002f;
+        mittelSumme += v;
+        if (++mittelN < 4) continue;
+        float m = mittelSumme / 4.0f; mittelSumme = 0; mittelN = 0;
+        micDc += (m - micDc) * 0.0005f;
         if (sprechen && audioGesamt < AUDIO_MAX) {
-          int s = 128 + (int)((v - micDc) * MIC_GAIN / 16);
-          s = constrain(s, 0, 255);
-          aufnahme[audioGesamt++] = (uint8_t)s;
+          int s = (int)((m - micDc) * 4 * MIC_GAIN);
+          aufnahme[audioGesamt++] = (int16_t)constrain(s, -32767, 32767);
         }
       }
       buf.release();
@@ -316,7 +323,7 @@ void sprechtasteUpdate() {
   }
   if (!g && sprechen) {
     sprechen = false;
-    Serial.print("Sprechtaste losgelassen, "); Serial.print(audioGesamt / 8000.0, 1); Serial.println(" s Audio");
+    Serial.print("Sprechtaste losgelassen, "); Serial.print(audioGesamt / (float)MIC_RATE, 1); Serial.println(" s Audio");
     stimmeSenden();
   }
   if (millis() - micT >= 200) {                    // Pegel fuers Dashboard (auf 10 Bit skaliert wie vorher)
@@ -327,10 +334,12 @@ void sprechtasteUpdate() {
 
 // Aufnahme an den Server
 void stimmeSenden() {
-  if (audioGesamt < 2400) { Serial.println("Sprachauftrag: zu kurz gesprochen"); return; }
+  if (audioGesamt < MIC_RATE / 3) { Serial.println("Sprachauftrag: zu kurz gesprochen"); return; }
   if (p1Token.length() < 24) { Serial.println("Sprachauftrag: kein Server-Zugang (Token kommt vom M5)"); return; }
   String antwort;
-  int code = httpsSenden(P1_STIMME_URL, aufnahme, audioGesamt, antwort);
+  postFormat = "s16le-16000";
+  int code = httpsSenden(P1_STIMME_URL, (const uint8_t*)aufnahme, audioGesamt * sizeof(int16_t), antwort);
+  postFormat = "";
   int i = antwort.indexOf("\"id\"");
   int a = i >= 0 ? antwort.indexOf('"', antwort.indexOf(':', i) + 1) : -1;
   int e = a >= 0 ? antwort.indexOf('"', a + 1) : -1;
