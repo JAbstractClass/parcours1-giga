@@ -114,18 +114,11 @@ void mqttTask(void*) {
   broker.socket_timeout_millis = 5000;   // stockt das WLAN, den Giga nicht gleich rauswerfen (sonst staendige Neuverbindungen)
   broker.subscribe("p1/status", [](const char* topic, const char* payload) { xSemaphoreTake(mtx, portMAX_DELAY); neuStatus = payload; statusRoh = payload; hatStatus = true; xSemaphoreGive(mtx); });
   broker.subscribe("p1/einst", [](const char* topic, const char* payload) { xSemaphoreTake(mtx, portMAX_DELAY); neuEinst = payload; hatEinst = true; xSemaphoreGive(mtx); });
-  broker.subscribe("p1/audio/start", [](const char* topic, const char* payload) { upStart(); });
-  broker.subscribe("p1/audio/pegel", [](const char* topic, const char* payload) { upPegel(payload); });
-  broker.subscribe("p1/claude/start", [](const char* topic, const char* payload) { upSendet(payload); });
-  broker.subscribe("p1/claude/job", [](const char* topic, const char* payload) { upJob(payload); });
-  broker.subscribe("p1/claude/fehler", [](const char* topic, const char* payload) { upFehler(payload); });
-  broker.subscribe("p1/claude/okantwort", [](const char* topic, const char* payload) { upOkAntwort(payload); });
   broker.begin();
   udp.begin(47901);
   unsigned long hbT = 0, suchT = 0;
   for (;;) {
     broker.loop();
-    upWache();
     unsigned long now = millis();
     if (WiFi.status() == WL_CONNECTED) {
       uhrStellen();                                   // Uhrzeit per NTP (fuer HTTPS-Zertifikate)

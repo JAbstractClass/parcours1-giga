@@ -1,19 +1,11 @@
-// ---------- Claude: Sprachsteuerung ----------
-// Sprechtaste am Giga halten -> Giga schickt das Mikrofon per MQTT (p1/audio/...) hierher.
-// Das M5 streamt die Aufnahme verschluesselt an den Server (jl-parcours, POST /stimme, chunked),
-// zeigt dann Claudes Zwischenschritte live, liest die Antwort vor und fragt bei Code-Aenderungen,
-// ob sie uebernommen werden sollen (C = ja -> main -> GitHub baut -> Giga holt sich die Firmware).
-#include <WiFiClientSecure.h>
+// ---------- Claude: Anzeige der Sprachsteuerung ----------
+// Sprechtaste am Giga halten -> der Giga nimmt auf und schickt die Aufnahme selbst an den Server
+// (jl-parcours: Spracherkennung + Claude Code). Das M5 fragt den Server nur nach dem neuesten Auftrag,
+// zeigt Claudes Zwischenschritte live, liest die Antwort vor, fuehrt Bedien-Aktionen per MQTT aus und
+// fragt bei Code-Aenderungen, ob sie uebernommen werden (C = ja -> main -> GitHub baut -> Giga-Update).
 #include <HTTPClient.h>
-#include "Zertifikate.h"
 #include <time.h>
 
-// Beide Let's-Encrypt-Wurzeln: minime.love66.app nutzt die ECDSA-Kette YE2 -> Root YE -> ISRG Root X2
-// (nur mit X1 scheitert die Pruefung auf dem ESP32). Gueltige Uhrzeit ist Pflicht (siehe uhrVomGiga).
-String caListe() { return String(ISRG_ROOT_X1_PEM) + ISRG_ROOT_X2_PEM; }
-String CA_LISTE;
-
-// Zertifikate werden nach Datum geprueft: ohne Uhrzeit (1970) waeren sie "noch nicht gueltig"
 bool uhrOk() { return time(nullptr) > 1700000000; }
 void uhrStellen() {                              // NTP; bis es klappt alle 30 s neu versuchen
   static unsigned long t = 0;
@@ -54,22 +46,16 @@ String statusFuerClaude() {
   return s.length() ? s : "{}";
 }
 
-// ---------- Aufnahme (macht der Giga) ----------
-// Der Giga nimmt die ganze Aufnahme in seinem Speicher auf und schickt sie selbst an den Server
-// (das M5 hat dafuer zu wenig RAM). Er meldet per MQTT: p1/audio/start, p1/audio/pegel,
-// p1/claude/start (sendet), p1/claude/job (Job-Nummer) oder p1/claude/fehler. Alles im MQTT-Task,
-// deshalb hier nur Variablen setzen - nie blockieren.
-void upStart() {
-  xSemaphoreTake(mtx, portMAX_DELAY); kSchritte.clear(); xSemaphoreGive(mtx);
-  kFrage = ""; kAntwort = ""; kAenderung = ""; kMeldung = ""; kJob = ""; kN = 0;
-  kz = K_HOERT; kSeit = millis(); kZeigen = true; kTonStopp = true;
-}
-void upPegel(const char* p) { kPegel = atoi(p); }
-void upSendet(const char* p) { kz = K_SENDET; kSchritt(String("Aufnahme ") + String(atoi(p) / 8000.0, 1) + " s wird gesendet"); }
-void upJob(const char* id) { kJob = id; kN = 0; kz = K_DENKT; kZeigen = true; }
-void upFehler(const char* t) { kMeldung = t; kz = K_FEHLER; kZeigen = true; }
+// ---------- Neue Auftraege entdecken ----------
+// Aufnahme, Upload und Spracherkennung laufen ohne das M5: der Giga schickt die Aufnahme direkt
+// an den Server. Das M5 fragt nur den Server nach dem neuesten Auftrag (/aktuell) und zeigt ihn an.
 void upWache() {}
-void upOkAntwort(const char* t) { kMeldung = t; if (String(t).startsWith("Uebernommen") || String(t).startsWith("Aenderung verworfen")) kAenderung = ""; kSchritt(t); }
+String kGesehen;                                  // zuletzt angezeigter Auftrag
+void neuerAuftrag(const String& id) {
+  xSemaphoreTake(mtx, portMAX_DELAY); kSchritte.clear(); xSemaphoreGive(mtx);
+  kFrage = ""; kAntwort = ""; kAenderung = ""; kMeldung = "";
+  kJob = id; kN = 0; kz = K_DENKT; kSeit = millis(); kZeigen = true; kTonStopp = true;
+}
 
 // ---------- Abfragen, Vorlesen, Uebernehmen (eigener Task) ----------
 String p1Anfrage(const char* methode, const String& pfad, int* code = nullptr) {
@@ -147,7 +133,33 @@ void aktionenTask(void* p) {
 }
 
 void claudeTask(void*) {
+  bool erstesMal = true;
+  unsigned long suchT = 0, nachT = 0;
   for (;;) {
+    // neuen Auftrag beim Server entdecken (alle 1 s, solange gerade keiner laeuft)
+    if (kz != K_DENKT && kz != K_SPRICHT && WiFi.status() == WL_CONNECTED && millis() - suchT >= 1000) {
+      suchT = millis();
+      JsonDocument j;
+      String r = p1Anfrage("GET", "/aktuell");
+      if (r.length() && !deserializeJson(j, r)) {
+        String id = (const char*)(j["id"] | "");
+        int alter = j["alter"] | 9999;
+        if (erstesMal) { kGesehen = id; erstesMal = false; }               // alte Auftraege beim Start nicht zeigen
+        else if (id.length() && id != kGesehen && alter < 300) { kGesehen = id; neuerAuftrag(id); continue; }
+      }
+    }
+    // nach Ja/Nein den Auftrag einmal neu lesen (Aenderung weg, Schritt "Uebernommen")
+    if (nachT && millis() > nachT && kJob.length()) {
+      nachT = 0;
+      JsonDocument j;
+      String r = p1Anfrage("GET", "/job/" + kJob + "?ab=" + kN);
+      if (r.length() && !deserializeJson(j, r)) {
+        for (JsonVariant s : j["schritte"].as<JsonArray>()) kSchritt((const char*)s);
+        kN = j["n"] | kN;
+        kAenderung = (const char*)(j["aenderung"] | "");
+        kMeldung = kAenderung.length() ? "Hat nicht geklappt - nochmal versuchen" : "";
+      }
+    }
     if (kz == K_DENKT && kJob.length()) {
       int code = 0;
       String r = p1Anfrage("GET", "/job/" + kJob + "?ab=" + kN, &code);
@@ -178,9 +190,10 @@ void claudeTask(void*) {
     if (a && kJob.length()) {
       kAktion = 0;
       if (a == 'w') { vorlesen(); continue; }
-      // Uebernehmen/Verwerfen braucht den Server-Zugang per HTTPS -> macht der Giga, Antwort kommt per MQTT
+      // Uebernehmen/Verwerfen braucht den Server-Zugang per HTTPS -> macht der Giga; danach neu lesen
       senden("p1/claude/ok", kJob + (a == 'j' ? ":ja" : ":nein"));
       kMeldung = a == 'j' ? "Wird uebernommen ..." : "Wird verworfen ...";
+      nachT = millis() + 5000;
     }
     vTaskDelay(pdMS_TO_TICKS(100));
   }

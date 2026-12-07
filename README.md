@@ -36,12 +36,12 @@ Im Dashboard oben rechts **Einstellen**: Geschwindigkeit des Aufzugs, Kraft und 
 - **Kugelstau:** Läuft der Aufzug länger als 30 s (einstellbar), ohne dass eine Kugel ankommt, meldet der Giga eine Störung; das M5 piept.
 - **Aufspielen** (per USB, M5Stack am Laptop): `M5Panel/secrets.example.h` nach `M5Panel/secrets.h` kopieren und WLAN eintragen (nicht im Repo), dann
   `arduino-cli compile -b esp32:esp32:m5stack_core:FlashSize=16M,PartitionScheme=huge_app M5Panel` und `arduino-cli upload … -p /dev/cu.usbserial-* M5Panel`.
-  Bibliotheken: M5Unified 0.2.2, PicoMQTT 1.3.0, ArduinoJson 7.2.1 (ESP32-Kern 3.0.7).
+  Bibliotheken: M5Unified 0.2.2, PicoMQTT 1.3.0, ArduinoJson 7.2.1 (ESP32-Kern 3.1.3 - 3.0.7 bringt auf Apple-Silicon-Macs nur Intel-Werkzeuge mit).
 
 ## Sprachsteuerung mit Claude
 
-1. **Linken Taster am Giga gedrückt halten** und ins Mikrofon (A7) sprechen, dann loslassen. Der Giga liest das Mikrofon per DMA mit 8 kHz (Arduino_AdvancedAnalog) und schickt die Aufnahme per MQTT ans M5Stack.
-2. Das M5 wechselt auf die **Claude-Seite**, streamt die Aufnahme an den Server (`https://minime.love66.app/p1`, Dienst `jl-parcours`) und zeigt Claudes Zwischenschritte live.
+1. **Linken Taster am Giga gedrückt halten** und ins Mikrofon (A7) sprechen, dann loslassen. Der Giga liest das Mikrofon per DMA mit 8 kHz (Arduino_AdvancedAnalog) und schickt die Aufnahme beim Loslassen per HTTPS direkt an den Server.
+2. Das M5 fragt den Server (`minime.love66.app/p1`, Dienst `jl-parcours`) jede Sekunde nach dem neuesten Auftrag, wechselt auf die **Claude-Seite** und zeigt Claudes Zwischenschritte live.
 3. Der Server macht Sprache zu Text (Whisper über `jl-minime`), startet Claude Code in einer Kopie dieses Repos auf einem eigenen Branch `stimme/<id>` und liest die Antwort per edge-tts vor (Lautsprecher des M5).
 4. Hat Claude etwas geändert: am M5 **C = übernehmen** (Branch → `main` → GitHub baut → der Giga holt sich die Firmware), **A = verwerfen**. B wiederholt die Antwort bzw. schaltet den Ton aus.
 

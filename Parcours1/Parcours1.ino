@@ -259,10 +259,9 @@ void sensorUpdate() {
 // ---------- Sprechtaste und Mikrofon ----------
 // Das Mikrofon an A7 wird per DMA mit 8 kHz gelesen (Arduino_AdvancedAnalog), unabhaengig davon,
 // wie lange ein loop-Durchlauf dauert (Puffer fuer 2 s). Solange die Sprechtaste gehalten wird,
-// sammelt der Giga die Aufnahme in seinem Speicher (max. 30 s) und zeigt dem M5 den Pegel.
-// Beim Loslassen schickt er sie selbst per HTTPS an den Server (jl-parcours, Spracherkennung + Claude)
-// und gibt dem M5 die Job-Nummer weiter; das M5 zeigt Claudes Schritte und liest die Antwort vor.
-// (Das M5 hat zu wenig Speicher, um die Aufnahme selbst verschluesselt hochzuladen.)
+// sammelt der Giga die Aufnahme in seinem Speicher (max. 30 s). Beim Loslassen schickt er sie per
+// HTTPS an den Server (jl-parcours): dort Spracherkennung und Claude. Das M5 fragt den Server selbst
+// nach dem neuesten Auftrag und zeigt die Antwort an - der Giga schickt dem M5 dafuer nichts.
 AdvancedADC mikro(MIKROFON);
 bool mikroAn = false, sprechen = false;
 int MIC_GAIN = 6;                                  // Verstaerkung vor der Wandlung auf 8 Bit
@@ -271,7 +270,7 @@ float micDc = 2048;                                // laufender Mittelwert (Glei
 int micMin = 4095, micMax = 0; unsigned long micT = 0, micSum = 0, micN = 0;
 const uint32_t AUDIO_MAX = 30UL * 8000;            // hoechstens 30 s
 uint8_t aufnahme[AUDIO_MAX];
-uint32_t audioGesamt = 0; int audioSpitze = 0; unsigned long pegelT = 0;
+uint32_t audioGesamt = 0;
 String p1Token = "";                               // Zugang zum Server, kommt vom M5 per MQTT (steht nicht im Repo)
 const char* P1_STIMME_URL = "https://minime.love66.app/p1/stimme";
 String claudeOk = "";                              // "<job>:ja" / "<job>:nein" vom M5, wird per HTTPS an den Server gegeben
@@ -284,9 +283,7 @@ void claudeOkSenden() {
   String job = t.substring(0, k), was = t.substring(k + 1) == "ja" ? "ja" : "nein";
   String antwort;
   int code = httpsSenden((String("https://minime.love66.app/p1/job/") + job + "/" + was).c_str(), (const uint8_t*)"", 0, antwort);
-  bool ok = code == 200 && antwort.indexOf("\"ok\"") >= 0;
-  String m = ok ? (was == "ja" ? "Uebernommen - Update kommt in ca. 2 min" : "Aenderung verworfen") : "Fehler: " + (antwort.length() ? antwort.substring(0, 80) : String(code));
-  audioSenden("p1/claude/okantwort", (const uint8_t*)m.c_str(), m.length());
+  Serial.print("Claude "); Serial.print(was); Serial.print(": "); Serial.print(code); Serial.print(" "); Serial.println(antwort.substring(0, 80));
 }
 
 void mikroSetup() {
@@ -300,7 +297,6 @@ void sprechtasteUpdate() {
   if (g && !sprechen) {
     sprechen = true; audioGesamt = 0;
     Serial.println("Sprechtaste gedrueckt");
-    audioSenden("p1/audio/start", (const uint8_t*)"8000", 4);
   }
   if (mikroAn) {
     while (mikro.available()) {
@@ -313,15 +309,10 @@ void sprechtasteUpdate() {
           int s = 128 + (int)((v - micDc) * MIC_GAIN / 16);
           s = constrain(s, 0, 255);
           aufnahme[audioGesamt++] = (uint8_t)s;
-          audioSpitze = max(audioSpitze, abs(s - 128));
         }
       }
       buf.release();
     }
-  }
-  if (sprechen && millis() - pegelT >= 150) {      // Pegel fuers M5 (Claude-Symbol pulsiert)
-    pegelT = millis(); String p = String(audioSpitze); audioSpitze = 0;
-    audioSenden("p1/audio/pegel", (const uint8_t*)p.c_str(), p.length());
   }
   if (!g && sprechen) {
     sprechen = false;
@@ -334,12 +325,10 @@ void sprechtasteUpdate() {
   }
 }
 
-// Aufnahme an den Server, Job-Nummer bzw. Fehler ans M5
+// Aufnahme an den Server
 void stimmeSenden() {
-  auto melden = [](const char* thema, const String& t) { audioSenden(thema, (const uint8_t*)t.c_str(), t.length()); };
-  if (audioGesamt < 2400) { melden("p1/claude/fehler", "Zu kurz gesprochen - Taste laenger halten"); return; }
-  if (p1Token.length() < 24) { melden("p1/claude/fehler", "Kein Server-Zugang: M5 nicht verbunden"); return; }
-  melden("p1/claude/start", String(audioGesamt));
+  if (audioGesamt < 2400) { Serial.println("Sprachauftrag: zu kurz gesprochen"); return; }
+  if (p1Token.length() < 24) { Serial.println("Sprachauftrag: kein Server-Zugang (Token kommt vom M5)"); return; }
   String antwort;
   int code = httpsSenden(P1_STIMME_URL, aufnahme, audioGesamt, antwort);
   int i = antwort.indexOf("\"id\"");
@@ -348,10 +337,8 @@ void stimmeSenden() {
   if (code == 200 && a >= 0 && e > a) {
     String id = antwort.substring(a + 1, e);
     Serial.print("Sprachauftrag "); Serial.println(id);
-    melden("p1/claude/job", id);
   } else {
     Serial.print("Sprachauftrag fehlgeschlagen: "); Serial.print(code); Serial.print(" "); Serial.println(antwort.substring(0, 120));
-    melden("p1/claude/fehler", "Server-Fehler " + String(code));
   }
 }
 

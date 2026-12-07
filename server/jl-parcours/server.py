@@ -2,10 +2,11 @@
 # ---------------------------------------------------------------------------
 # jl-parcours - Sprachsteuerung fuer Parcours 1: Sprache -> Text -> Claude Code im Repo.
 #
-# Ablauf: Sprechtaste am Giga gedrueckt halten -> Giga schickt das Mikrofon (A7) per MQTT
-# ans M5Stack -> das M5 streamt die Aufnahme hierher (POST /stimme, chunked).
+# Ablauf: Sprechtaste am Giga gedrueckt halten -> der Giga nimmt das Mikrofon (A7) auf und
+# schickt die Aufnahme beim Loslassen hierher (POST /stimme).
 # Hier: Whisper (ueber jl-minime /stt) -> Claude Code CLI headless in einer Kopie des
 # Repos (eigener Branch) -> Zwischenschritte live abrufbar -> Antwort als Sprache.
+# Das M5Stack fragt /aktuell ab, zeigt den neuesten Auftrag an und liest die Antwort vor.
 # Aenderungen bleiben auf dem Branch, bis am M5 "uebernehmen" gedrueckt wird; dann
 # landen sie auf main, GitHub Actions baut, der Giga holt sich die Firmware selbst.
 #
@@ -15,10 +16,11 @@
 #   GET  /job/<id>?ab=<n>     -> {status, frage, schritte[n:], n, antwort, aenderung, aktionen, fehler}
 #                             aktionen: Befehle fuer die Anlage, die das M5 per MQTT ausfuehrt
 #   GET  /tts/<id>            Antwort als u8 8 kHz mono (wartet auf die Synthese)
+#   GET  /aktuell             -> {"id", "status"} des neuesten Auftrags (das M5 entdeckt so neue Auftraege)
 #   POST /job/<id>/ja         Branch auf main bringen (push)      -> {"ok"} | {"fehler"}
 #   POST /job/<id>/nein       Branch verwerfen
 #   GET  /health
-# Alle Anfragen ausser /health, GET /job/<id> und GET /tts/<id> brauchen den Header X-P1-Token.
+# Alle Anfragen ausser /health, /aktuell, GET /job/<id> und GET /tts/<id> brauchen den Header X-P1-Token.
 # Lesen geht ueber die zufaellige Job-Nummer (das M5 hat zu wenig RAM fuer HTTPS und liest per HTTP);
 # alles, was etwas ausloest (/stimme, /text, /ja, /nein), braucht den Token und kommt per HTTPS vom Giga.
 #
@@ -385,6 +387,10 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path == "/health":
             return self.send_json(200, {"ok": True})
+        if self.path == "/aktuell":           # neuester Auftrag - so entdeckt das M5 neue Sprachbefehle
+            with jobs_lock:
+                j = max(jobs.values(), key=lambda v: v["t"], default=None)
+            return self.send_json(200, {"id": j["id"], "status": j["status"], "alter": int(time.time() - j["t"])} if j else {"id": ""})
         m = re.fullmatch(r"/job/([a-f0-9]{12})(?:\?ab=(\d+))?", self.path)
         if m and (j := self.job(m.group(1))):
             ab = int(m.group(2) or 0)
