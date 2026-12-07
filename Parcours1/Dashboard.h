@@ -701,7 +701,7 @@ poll();setInterval(poll,300);   /* ~3x pro Sekunde: Sensor wirkt live */
 </script>
 
 <script type="module">
-/* ===================== 3D-Nachbau Parcours 1 (fischertechnik Dynamic XXL, Bauanleitung S. 48/49) ===================== */
+/* ===================== 3D-Nachbau Parcours 1 (fischertechnik PROFI Dynamic XXL, nach Fotos der Anlage) ===================== */
 const frame=document.getElementById('load');
 let THREE,RoomEnvironment,EffectComposer,RenderPass,UnrealBloomPass,OutputPass;
 try{
@@ -750,9 +750,16 @@ const V=(x,y,z)=>new THREE.Vector3(x,y,z),UP=V(0,1,0);
 const clickable=[];const tag=(o,c)=>{o.traverse(x=>x.userData.cmd=c);clickable.push(o);return o;};
 const build=[];   /* Teile fuer das Aufbau-Intro: {obj, delay, kind} */
 
+/* Nachbau nach Fotos der echten Anlage (Dez. 2026) und dem Begleitheft "PROFI Dynamic XXL" (Parcours 1).
+   Einheit ~ 6 cm. x = rechts, y = oben, z = vorne (Vorderseite = Seite mit Kette, Flexschlaeuchen und Stoppstelle).
+   Kugelweg: Aufzug -> automatische Wechselweiche oben (abwechselnd links/rechts)
+     links:  Ausleger links -> Weiche 1 (Looping / vorbei) -> Kreiseltrichter 1
+     rechts: Ausleger rechts -> Stoppstelle (Servo + Sensor) -> Flexschlauch 1 -> Kreiseltrichter 1
+   Kreiseltrichter 1 -> Weiche 2 (Weichenhebel): Flexschlauch 2 ("Spirale") / S-Kurven ueber den Anbau -> Kreiseltrichter 2 -> Aufzug */
+
 /* ---------- Grundplatte (2 Bauplatten) ---------- */
-const PW=13,PD=8.6;
-[-PW/4,PW/4].forEach((x,i)=>{const p=new THREE.Mesh(new THREE.BoxGeometry(PW/2-.06,.36,PD),M.plate);p.position.set(x,-.18,0);p.receiveShadow=true;scene.add(p);});
+const PW=11.6,PD=9.6;
+[-PW/4,PW/4].forEach(x=>{const p=new THREE.Mesh(new THREE.BoxGeometry(PW/2-.06,.36,PD),M.plate);p.position.set(x,-.18,0);p.receiveShadow=true;scene.add(p);});
 {const g=new THREE.CylinderGeometry(.1,.1,.06,10);const cx=Math.floor(PW/.5),cz=Math.floor(PD/.5);const im=new THREE.InstancedMesh(g,M.stud,cx*cz);const m=new THREE.Matrix4();let i=0;
  for(let x=0;x<cx;x++)for(let z=0;z<cz;z++){m.makeTranslation(-PW/2+.25+x*.5,.03,-PD/2+.25+z*.5);im.setMatrixAt(i++,m);}im.receiveShadow=true;scene.add(im);}
 
@@ -768,45 +775,69 @@ function beam(a,b,thick=.22){const d=b.clone().sub(a),L=d.length();const t=HOLE.
   build.push({obj:m,delay:.5+Math.min(a.y,b.y)*.07+Math.random()*.2,kind:'pop'});joints.push(a.clone(),b.clone());return m;}
 function brace(a,b){const d=b.clone().sub(a),L=d.length();const m=new THREE.Mesh(new THREE.BoxGeometry(.1,L,.1),M.black);
   m.position.copy(a).add(b).multiplyScalar(.5);m.quaternion.setFromUnitVectors(UP,d.normalize());m.castShadow=true;scene.add(m);build.push({obj:m,delay:.8+Math.min(a.y,b.y)*.07,kind:'pop'});}
-/* Hauptturm */
-const TX0=-3,TX1=1,TZ0=-2,TZ1=2,TH=15.2;
+function box(w,h,d,mat,x,y,z,delay=1.2){const m=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),mat);m.position.set(x,y,z);m.castShadow=true;scene.add(m);build.push({obj:m,delay,kind:'pop'});return m;}
+/* Hauptturm: schmal und hoch, Kette an der Vorderseite rechts */
+const TX0=-1.6,TX1=3.2,TZ0=-2.25,TZ1=2.25,TH=13.2;
 [[TX0,TZ0],[TX1,TZ0],[TX0,TZ1],[TX1,TZ1]].forEach(([x,z])=>post(x,z,TH));
-const LEVELS=[3.8,7.8,11.4,TH];
+const LEVELS=[3.6,7.0,10.2,TH];
 LEVELS.forEach(y=>{beam(V(TX0,y,TZ0),V(TX1,y,TZ0));beam(V(TX0,y,TZ1),V(TX1,y,TZ1));beam(V(TX0,y,TZ0),V(TX0,y,TZ1));beam(V(TX1,y,TZ0),V(TX1,y,TZ1));});
+/* X-Streben auf allen vier Seiten wie am Modell */
 [0,...LEVELS].forEach((y,i,a)=>{if(i===a.length-1)return;const y1=a[i+1];
-  brace(V(TX0,y,TZ1),V(TX1,y1,TZ1));brace(V(TX1,y,TZ1),V(TX0,y1,TZ1));brace(V(TX1,y,TZ0),V(TX1,y1,TZ1));brace(V(TX0,y,TZ0),V(TX1,y1,TZ0));});
-/* innere Aufzugssaeulen */
-post(-1.45,.15,TH+.6);post(-.55,.15,TH+.6);
-/* Anbau rechts */
-const AX=5.2;[[AX,TZ0],[AX,TZ1]].forEach(([x,z])=>post(x,z,9.6));
-[3.8,9.6].forEach(y=>{beam(V(TX1,y,TZ0),V(AX,y,TZ0));beam(V(TX1,y,TZ1),V(AX,y,TZ1));beam(V(AX,y,TZ0),V(AX,y,TZ1));});
-brace(V(TX1,0,TZ1),V(AX,3.8,TZ1));brace(V(AX,3.8,TZ1),V(TX1,9.6,TZ1));brace(V(AX,0,TZ0),V(AX,3.8,TZ1));
-{const land=new THREE.Mesh(new THREE.BoxGeometry(2.6,.12,1.6),M.green);land.position.set(4.1,9.72,1.1);land.rotation.z=-.08;land.castShadow=true;scene.add(land);build.push({obj:land,delay:1.6,kind:'pop'});}
-/* niedriger Rahmen links */
-[[-5.9,1.2],[-5.9,3.4]].forEach(([x,z])=>post(x,z,2.2));beam(V(-5.9,2.2,1.2),V(-5.9,2.2,3.4));beam(V(-5.9,2.2,3.4),V(TX0,2.2,TZ1));
+  brace(V(TX0,y,TZ0),V(TX1,y1,TZ0));brace(V(TX1,y,TZ0),V(TX0,y1,TZ0));
+  brace(V(TX0,y,TZ0),V(TX0,y1,TZ1));brace(V(TX0,y,TZ1),V(TX0,y1,TZ0));
+  brace(V(TX1,y,TZ0),V(TX1,y1,TZ1));brace(V(TX1,y,TZ1),V(TX1,y1,TZ0));
+  if(i%2)brace(V(TX0,y,TZ1),V(TX1,y1,TZ1));});
+/* Aufzugsmast ueber dem Turm */
+post(TX1,TZ1,3.2,TH);post(TX1,.8,3.2,TH);beam(V(TX1,TH+3.2,TZ1),V(TX1,TH+3.2,.8));brace(V(TX1,TH,.8),V(TX1,TH+2.4,TZ1));
+/* niedriger Anbau links (Kreiseltrichter 2, S-Kurven auf dem Dach) */
+const AX=-5.0,AH=5.4;[[AX,TZ0],[AX,TZ1]].forEach(([x,z])=>post(x,z,AH));
+[2.7,AH].forEach(y=>{beam(V(TX0,y,TZ0),V(AX,y,TZ0));beam(V(TX0,y,TZ1),V(AX,y,TZ1));beam(V(AX,y,TZ0),V(AX,y,TZ1));});
+brace(V(AX,0,TZ1),V(TX0,2.7,TZ1));brace(V(AX,0,TZ0),V(AX,2.7,TZ1));brace(V(AX,2.7,TZ0),V(TX0,AH,TZ0));
+/* Ausleger fuer die Strecken ausserhalb des Turms */
+beam(V(TX0,TH,TZ0),V(-5.0,TH+.4,-1.5));brace(V(TX0,10.2,TZ0),V(-5.0,TH+.4,-1.5));
+beam(V(TX1,TH,TZ0),V(5.2,TH+.6,-2.2));brace(V(TX1,10.2,TZ0),V(5.2,TH+.6,-2.2));
+beam(V(TX0,10.2,TZ1),V(-4.8,10.2,1.2));brace(V(TX0,7.0,TZ1),V(-4.8,10.2,1.2));
+beam(V(TX1,LEVELS[1],0),V(5.8,LEVELS[1],.6));brace(V(TX1,3.6,0),V(5.8,LEVELS[1],.6));
+beam(V(TX0,7.0,TZ1),V(-3.5,6.9,TZ1));
 /* rote Verbinder an allen Knoten */
 {const g=new THREE.BoxGeometry(.38,.38,.38);const im=new THREE.InstancedMesh(g,M.red,joints.length);const m=new THREE.Matrix4();
  joints.forEach((p,i)=>{m.makeTranslation(p.x,p.y,p.z);im.setMatrixAt(i,m);});im.castShadow=true;scene.add(im);build.push({obj:im,delay:1.2,kind:'pop'});}
-/* Motoren (rote XS-Motoren am Fuss) */
-[[-3.4,3.2],[3.7,3.0]].forEach(([x,z])=>{const mo=new THREE.Mesh(new THREE.BoxGeometry(1.4,.7,.8),M.red);mo.position.set(x,.35,z);mo.castShadow=true;scene.add(mo);build.push({obj:mo,delay:.2,kind:'pop'});});
+/* XS-Motor des Aufzugs am Fuss, Giga mit Shield vorne auf der Grundplatte */
+box(1.1,.7,.8,M.red,3.25,.35,3.05,.2);
+box(2.4,.18,1.5,new THREE.MeshStandardMaterial({color:0x1d4f91,roughness:.5}),.3,.09,3.9,.3);
+box(2.1,.12,1.3,new THREE.MeshStandardMaterial({color:0x0f6b5e,roughness:.5}),.3,.24,3.9,.35);
 
-/* ---------- Strecke (Wege der Kugel, nach S. 48/49) ---------- */
-const LIFT_X=-1,LIFT_Z=.55;
-const N={gate:V(4.9,14.55,1.0),lsw:V(1.6,12.45,2.6),m1:V(-3.8,10.9,1.4),wsw:V(4.4,9.1,.4),m2:V(1.0,5.2,2.6)};
-function helix(c,r,y0,y1,turns,a0){const pts=[];const n=Math.round(turns*14);for(let i=0;i<=n;i++){const u=i/n,a=a0+u*turns*Math.PI*2;pts.push(V(c.x+Math.cos(a)*r,y0+(y1-y0)*u,c.z+Math.sin(a)*r));}return pts;}
-const HC=V(3.7,0,1.9);
+/* ---------- Strecke ---------- */
+const LIFT_X=2.0,LIFT_Z=2.75,LIFT_TOP=15.8;
+/* Kreiseltrichter: Mitte, Einlauf am Rand unter Winkel a, Kugel kreist nach innen und faellt durchs Loch */
+const K1=V(-3.5,7.3,2.1),K2=V(-.2,2.3,2.4);
+const rimPt=(F,a)=>V(F.x+Math.cos(a)*1.05,F.y+.55,F.z+Math.sin(a)*1.05);
+const bowlY=r=>-.3+Math.max(0,r-.13)/.82*.6;
+function swirl(F,a0,turns=2.2){const pts=[rimPt(F,a0)];const n=Math.round(turns*16);
+  for(let i=1;i<=n;i++){const u=i/n,r=.95-.8*u,a=a0+u*turns*Math.PI*2;pts.push(V(F.x+Math.cos(a)*r,F.y+bowlY(r)+.24,F.z+Math.sin(a)*r));}
+  pts.push(V(F.x,F.y-.5,F.z),V(F.x,F.y-.85,F.z));return pts;}
+const N={auto:V(.9,15.2,1.6),w1sw:V(-2.8,13.3,-.4),gate:V(-.8,11.7,3.0),hsw:V(K1.x,K1.y-1.1,K1.z)};
+function loopPts(x0,x1,yb,z0,r){const pts=[];for(let i=0;i<=28;i++){const f=i/28*Math.PI*2;pts.push(V(x0+(x1-x0)*i/28,yb+r-r*Math.cos(f),z0+r*Math.sin(f)));}return pts;}
+const A1=-Math.PI/4,A2=Math.PI,A3=Math.PI/2,B1=0,B2=Math.PI*1.11;
 const PTS={
- lift:[V(LIFT_X,.65,LIFT_Z),V(LIFT_X,16.0,LIFT_Z)],
- top:[V(LIFT_X,16.0,LIFT_Z),V(-.1,16.15,1.0),V(1.7,15.8,1.9),V(4.1,15.45,1.7),V(5.5,15.1,.4),V(5.4,14.85,-.8),N.gate],
- g2w:[N.gate,V(4.2,13.9,2.0),V(3.0,13.0,2.6),N.lsw],
- w1:[N.lsw,V(.6,12.25,2.6),V(-.4,12.15,2.62),V(-1.3,13.05,2.72),V(-.4,13.95,2.84),V(.5,13.05,2.95),V(-.4,12.15,3.05),V(-1.7,11.8,3.0),V(-3.1,11.3,2.4),N.m1],
- w2:[N.lsw,V(.4,12.0,2.1),V(-1.6,11.5,2.1),V(-3.0,11.15,1.9),N.m1],
- mid:[N.m1,V(-4.1,10.65,0),V(-3.5,10.35,-1.7),V(-1,10.05,-2.7),V(2.5,9.7,-2.7),V(4.5,9.4,-1.3),N.wsw],
- h1:[N.wsw,V(4.6,9.0,1.0),...helix(HC,1.15,8.7,6.0,1.75,-.4),V(2.4,5.6,2.7),N.m2],
- h2:[N.wsw,V(3.6,8.85,2.6),V(.5,8.25,3.1),V(-3.2,7.45,2.7),V(-4.1,7.0,1.0),V(-3.2,6.5,-.7),V(-.8,6.0,.6),V(.1,5.6,2.1),N.m2],
- ret:[N.m2,V(2.8,4.7,2.9),V(4.0,4.2,1.4),V(3.4,3.7,-.7),V(1.0,3.15,-1.1),V(-1.6,2.6,1.6),V(-3.6,2.05,3.1),V(-5.3,1.6,3.3),V(-6.1,1.25,2.0),V(-5.4,.95,.6),V(-3.0,.75,LIFT_Z),V(LIFT_X,.65,LIFT_Z)]
+ lift:[V(LIFT_X,.7,LIFT_Z),V(LIFT_X,LIFT_TOP,LIFT_Z)],
+ top:[V(LIFT_X,LIFT_TOP,LIFT_Z),V(1.5,15.5,2.4),N.auto],
+ /* links: langer Ausleger ueber dem Turm, Wende, dann Weiche 1 */
+ a1:[N.auto,V(.2,15.0,.6),V(-.8,14.75,-.9),V(-2.6,14.4,-1.7),V(-4.4,14.05,-1.8),V(-5.2,13.85,-1.1),V(-4.7,13.62,-.3),V(-3.6,13.45,-.3),N.w1sw],
+ w1:[N.w1sw,V(-2.2,12.9,-1.2),V(-2.1,11.8,-1.9),V(-2.08,10.4,-1.4),V(-2.06,9.62,-.55),...loopPts(-2.05,-2.55,9.55,0,.9).slice(1),V(-2.55,9.5,.6),V(-2.55,8.7,1.0),rimPt(K1,A1)],
+ w2:[N.w1sw,V(-3.6,13.0,.5),V(-4.5,12.2,1.0),V(-4.8,11.0,.6),V(-4.9,9.6,1.4),V(-4.95,8.6,1.9),rimPt(K1,A2)],
+ /* rechts: Ausleger rechts hinten, um den Turm herum nach vorne zur Stoppstelle */
+ a2:[N.auto,V(1.8,15.0,.4),V(3.2,14.7,-1.6),V(4.6,14.4,-2.6),V(5.4,14.2,-1.8),V(4.9,13.95,-.8),V(4.0,13.6,.4),V(3.9,13.1,1.8),V(3.0,12.6,3.0),V(1.4,12.1,3.2),V(0,11.85,3.1),N.gate],
+ hA:[N.gate,V(-1.7,11.3,3.4),V(-3.0,10.4,3.9),V(-3.9,9.2,3.8),V(-3.9,8.3,3.4),rimPt(K1,A3)],
+ kw1:swirl(K1,A1),kw2:swirl(K1,A2),khA:swirl(K1,A3),
+ /* Weiche 2: Flexschlauch 2 ("Spirale") oder S-Kurven ueber den Anbau */
+ h1:[N.hsw,V(-2.6,6.0,2.9),V(-1.4,5.6,3.7),V(.2,4.8,4.0),V(1.4,3.8,3.8),V(1.6,3.3,3.2),rimPt(K2,B1)],
+ h2:[N.hsw,V(-4.4,6.05,2.6),V(-5.15,5.95,1.4),V(-5.15,5.85,-.8),V(-4.2,5.75,-1.95),V(-2.9,5.55,-1.6),V(-3.6,4.7,-.6),V(-2.4,4.1,.2),V(-1.8,3.4,1.2),rimPt(K2,B2)],
+ k2h1:swirl(K2,B1),k2h2:swirl(K2,B2),
+ ret:[V(K2.x,K2.y-.85,K2.z),V(-.9,1.2,3.4),V(.2,1.05,4.1),V(1.5,.9,3.9),V(2.0,.78,3.2),V(LIFT_X,.7,LIFT_Z)]
 };
-const TUBE={h1:true};
+const TUBE={hA:true,h1:true};                     /* Flexschlaeuche */
+const NORAIL={kw1:true,kw2:true,khA:true,k2h1:true,k2h2:true};   /* Kugel kreist im Trichter */
 const SEG={};
 for(const k in PTS){
   const c=new THREE.CatmullRomCurve3(PTS[k],false,'centripetal',.5);const len=c.getLength();const n=Math.max(30,Math.round(len*14));
@@ -827,43 +858,75 @@ const tracks=[];
 const TIE_G=new THREE.BoxGeometry(.13,.06,.52);
 /* Aeste hinter den Weichen bekommen eigene Materialien, damit der nicht befahrene Ast verblassen kann */
 const BR={w1:[],w2:[],h1:[],h2:[]};const bm=(k,m)=>{if(!BR[k])return m;m=m.clone();m.transparent=true;BR[k].push(m);return m;};
+const segKeys=Object.keys(SEG);
 for(const k in SEG){
-  if(k==='lift')continue;const g=SEG[k];
+  if(k==='lift'||NORAIL[k])continue;const g=SEG[k],dl=1.5+segKeys.indexOf(k)*.11;
   if(TUBE[k]){
     const tex=stripeTex();tex.repeat.set(1,g.len*3.2);
-    const m=new THREE.Mesh(new THREE.TubeGeometry(g.c,g.n*2,.33,20,false),bm(k,new THREE.MeshStandardMaterial({map:tex,roughness:.35})));
-    m.castShadow=true;scene.add(m);tracks.push({mesh:m,kind:'tube',total:m.geometry.index.count,delay:2.0});continue;}
+    const m=new THREE.Mesh(new THREE.TubeGeometry(g.c,g.n*2,.33,20,false),bm(k,new THREE.MeshStandardMaterial({map:tex,roughness:.3,metalness:.2,transparent:true,opacity:.92})));
+    m.castShadow=true;scene.add(m);tracks.push({mesh:m,kind:'tube',total:m.geometry.index.count,delay:dl});
+    /* gruene Halter an beiden Enden */
+    [0,g.n].forEach(i=>{const r=new THREE.Mesh(new THREE.CylinderGeometry(.42,.42,.36,20),M.green);r.position.copy(g.P[i]);r.quaternion.setFromUnitVectors(UP,g.T[i]);scene.add(r);build.push({obj:r,delay:1.4,kind:'pop'});});
+    continue;}
   [-.24,.24].forEach(o=>{
     const pts=g.P.map((p,i)=>p.clone().addScaledVector(g.S[i],o).addScaledVector(g.N[i],.06));
     const m=new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts),g.n*2,.06,8,false),bm(k,M.green));m.castShadow=true;scene.add(m);
-    tracks.push({mesh:m,kind:'tube',total:m.geometry.index.count,delay:1.6+Object.keys(SEG).indexOf(k)*.18});});
+    tracks.push({mesh:m,kind:'tube',total:m.geometry.index.count,delay:dl});});
   const cnt=Math.floor(g.len/.2);const im=new THREE.InstancedMesh(TIE_G,bm(k,M.greenDark),cnt);const mt=new THREE.Matrix4(),q=new THREE.Quaternion(),basis=new THREE.Matrix4();
   for(let i=0;i<cnt;i++){const f=frameAt(k,(i+.5)*.2);const side=f.n.clone().cross(f.t).normalize();basis.makeBasis(f.t,f.n,side.negate());q.setFromRotationMatrix(basis);
     mt.compose(f.p.clone().addScaledVector(f.n,-.02),q,V(1,1,1));im.setMatrixAt(i,mt);}
-  im.castShadow=true;scene.add(im);tracks.push({mesh:im,kind:'inst',total:cnt,delay:1.6+Object.keys(SEG).indexOf(k)*.18});
+  im.castShadow=true;scene.add(im);tracks.push({mesh:im,kind:'inst',total:cnt,delay:dl});
   /* rote Halter an den Stuetzpunkten */
   const steps=Math.floor(g.len/2.2);
   for(let i=1;i<=steps;i++){const f=frameAt(k,g.len*i/(steps+1));const h=new THREE.Mesh(new THREE.BoxGeometry(.36,.3,.7),M.red);h.position.copy(f.p).addScaledVector(f.n,-.2);
     h.quaternion.setFromUnitVectors(V(1,0,0),V(f.t.x,0,f.t.z).normalize());h.castShadow=true;scene.add(h);build.push({obj:h,delay:1.4+Math.random()*.4,kind:'pop'});}
 }
 
-/* ---------- Kettenaufzug ---------- */
-const LIFT_TOP=16.0;
-{const head=new THREE.Mesh(new THREE.BoxGeometry(1.5,.9,1.1),M.red);head.position.set(LIFT_X,LIFT_TOP+.9,.1);head.castShadow=true;scene.add(head);build.push({obj:head,delay:1.0,kind:'pop'});
- const wheel=new THREE.Mesh(new THREE.CylinderGeometry(.55,.55,.25,28),M.grey);wheel.rotation.x=Math.PI/2;wheel.position.set(LIFT_X,LIFT_TOP+.3,.15);scene.add(wheel);
- const wheel2=wheel.clone();wheel2.position.y=.55;scene.add(wheel2);}
-const LINKS=80,CH_L=2*(LIFT_TOP-.5)+2;
-const chain=new THREE.InstancedMesh(new THREE.BoxGeometry(.3,.12,.16),M.black,LINKS);chain.castShadow=true;scene.add(chain);
-const carriers=new THREE.InstancedMesh(new THREE.BoxGeometry(.34,.1,.36),M.red,LINKS/8);scene.add(carriers);
-const liftHit=new THREE.Mesh(new THREE.BoxGeometry(1.6,LIFT_TOP,1.2),new THREE.MeshBasicMaterial({visible:false}));liftHit.position.set(LIFT_X,LIFT_TOP/2,.2);scene.add(liftHit);tag(liftHit,'a');
+/* ---------- Kreiseltrichter ---------- */
+const greenDS=M.green.clone();greenDS.side=THREE.DoubleSide;
+[K1,K2].forEach((F,i)=>{const pr=[[.13,-.3],[.3,-.12],[.6,.08],[.95,.3],[1.08,.42],[1.12,.6],[1.06,.6]].map(([r,y])=>new THREE.Vector2(r,y));
+  const g=new THREE.Group();g.position.copy(F);scene.add(g);
+  const b=new THREE.Mesh(new THREE.LatheGeometry(pr,48),greenDS);b.castShadow=true;b.receiveShadow=true;g.add(b);
+  const neck=new THREE.Mesh(new THREE.CylinderGeometry(.2,.2,.45,16,1,true),greenDS);neck.position.y=-.5;g.add(neck);
+  const hold=new THREE.Mesh(new THREE.BoxGeometry(.5,.5,.5),M.red);hold.position.set(-1.0,.1,-.4);g.add(hold);
+  build.push({obj:g,delay:1.3+i*.2,kind:'pop'});});
 
-/* ---------- Stoppstelle ---------- */
+/* ---------- Quarterpipe (rechts, drei Platten wie am Modell) ---------- */
+{const g=new THREE.Group();g.position.set(3.5,7.25,.6);scene.add(g);
+ const base=new THREE.Mesh(new THREE.BoxGeometry(1.4,.08,1.1),M.green);base.position.set(.7,0,0);g.add(base);
+ [0,1,2].forEach(i=>{const p=new THREE.Mesh(new THREE.BoxGeometry(.85,.07,1.1),M.green);const a=.12+i*.22;p.rotation.z=a;p.position.set(1.8+i*.78,.1+i*.28,0);p.castShadow=true;g.add(p);});
+ build.push({obj:g,delay:2.0,kind:'pop'});}
+
+/* ---------- Kettenaufzug (Kette in der Vorderseite, Mitnehmer fuer die Kugeln) ---------- */
+const CH_R=.35,CH_X=LIFT_X+CH_R,CH_Z=LIFT_Z-.28,CH_B=.7;
+{const head=new THREE.Mesh(new THREE.BoxGeometry(1.2,.6,.9),M.red);head.position.set(CH_X,LIFT_TOP+.75,CH_Z-.2);head.castShadow=true;scene.add(head);build.push({obj:head,delay:1.0,kind:'pop'});
+ const wheel=new THREE.Mesh(new THREE.CylinderGeometry(CH_R+.05,CH_R+.05,.22,28),M.red);wheel.rotation.x=Math.PI/2;wheel.position.set(CH_X,LIFT_TOP,CH_Z);scene.add(wheel);
+ const wheel2=new THREE.Mesh(new THREE.CylinderGeometry(.62,.62,.18,32),M.black);wheel2.rotation.x=Math.PI/2;wheel2.position.set(CH_X,CH_B,CH_Z);scene.add(wheel2);}
+const CH_H=LIFT_TOP-CH_B,CH_ARC=Math.PI*CH_R,CH_L=2*CH_H+2*CH_ARC,LINKS=176;
+const chain=new THREE.InstancedMesh(new THREE.BoxGeometry(.2,.17,.14),M.red,LINKS);chain.castShadow=true;scene.add(chain);
+const carriers=new THREE.InstancedMesh(new THREE.BoxGeometry(.3,.1,.34),M.black,LINKS/11);scene.add(carriers);
+const liftHit=new THREE.Mesh(new THREE.BoxGeometry(1.4,LIFT_TOP,1.0),new THREE.MeshBasicMaterial({visible:false}));liftHit.position.set(CH_X,LIFT_TOP/2,CH_Z+.2);scene.add(liftHit);tag(liftHit,'a');
+function chainPos(d){d=((d%CH_L)+CH_L)%CH_L;
+  if(d<CH_H)return[LIFT_X,CH_B+d];
+  if(d<CH_H+CH_ARC){const a=Math.PI-(d-CH_H)/CH_R;return[CH_X+Math.cos(a)*CH_R,LIFT_TOP+Math.sin(a)*CH_R];}
+  if(d<2*CH_H+CH_ARC)return[LIFT_X+2*CH_R,LIFT_TOP-(d-CH_H-CH_ARC)];
+  const a=-(d-2*CH_H-CH_ARC)/CH_R;return[CH_X+Math.cos(a)*CH_R,CH_B+Math.sin(a)*CH_R];}
+
+/* ---------- automatische Wechselweiche oben ---------- */
+const autoArm=new THREE.Group();autoArm.position.copy(N.auto).add(V(0,.12,0));scene.add(autoArm);
+{const base=new THREE.Mesh(new THREE.BoxGeometry(.9,.35,.9),M.red);base.position.y=-.45;autoArm.add(base);
+ const w=new THREE.Mesh(new THREE.BoxGeometry(.08,.3,.8),M.green);w.position.y=.05;autoArm.add(w);build.push({obj:autoArm,delay:2.5,kind:'pop'});}
+
+/* ---------- Stoppstelle (Servo + Kugelsensor vorne am Turm) ---------- */
 const gate=new THREE.Group();gate.position.copy(N.gate);scene.add(gate);
 const gateArm=new THREE.Group();gate.add(gateArm);
-{const servo=new THREE.Mesh(new THREE.BoxGeometry(.6,.45,.5),M.black);servo.position.set(0,-.55,-.7);gate.add(servo);
+{const servo=new THREE.Mesh(new THREE.BoxGeometry(.8,.7,.6),M.black);servo.position.set(.1,-.7,-.75);servo.castShadow=true;gate.add(servo);
+ const ear=new THREE.Mesh(new THREE.BoxGeometry(1.1,.12,.6),M.black);ear.position.set(.1,-.4,-.75);gate.add(ear);
+ const hold=new THREE.Mesh(new THREE.BoxGeometry(.9,.5,.5),M.red);hold.position.set(.1,-.1,-.75);gate.add(hold);
+ const sens=new THREE.Mesh(new THREE.BoxGeometry(.7,.06,.32),new THREE.MeshStandardMaterial({color:0x1f5fd6,roughness:.4}));sens.position.set(.9,.55,-.35);gate.add(sens);
  const bar=new THREE.Mesh(new THREE.BoxGeometry(.12,.75,.12),M.red);bar.position.y=.2;bar.castShadow=true;gateArm.add(bar);
  const bar2=new THREE.Mesh(new THREE.BoxGeometry(.12,.12,.9),M.red);bar2.position.set(0,.55,-.35);gateArm.add(bar2);
- gateArm.position.set(0,0,0);build.push({obj:gate,delay:2.6,kind:'pop'});}
+ build.push({obj:gate,delay:2.6,kind:'pop'});}
 tag(gate,'s');
 /* ---------- Weichen ---------- */
 function mkSwitch(node,cmd){const g=new THREE.Group();g.position.copy(node);scene.add(g);
@@ -873,15 +936,16 @@ function mkSwitch(node,cmd){const g=new THREE.Group();g.position.copy(node);scen
   const a=new THREE.Mesh(new THREE.BoxGeometry(1.0,.08,.16),M.red);a.position.x=.5;a.castShadow=true;arm.add(a);
   const hub=new THREE.Mesh(new THREE.CylinderGeometry(.13,.13,.2,16),M.grey);arm.add(hub);
   build.push({obj:g,delay:2.6,kind:'pop'});tag(g,cmd);return arm;}
-const armW=mkSwitch(N.lsw,'w'),armH=mkSwitch(N.wsw,'h');
+const armW=mkSwitch(N.w1sw,'w'),armH=mkSwitch(N.hsw,'h');
 const dirAng=s=>{const t=SEG[s].T[2];return Math.atan2(-t.z,t.x);};
 const A={w1:dirAng('w1'),w2:dirAng('w2'),h1:dirAng('h1'),h2:dirAng('h2')};
-/* ---------- LEDs (weisse Bausteine oben auf dem Turm) ---------- */
+/* ---------- LEDs (Rainbow-LEDs oben auf dem Turm) ---------- */
 /* Statusschein unter dem Modell */
 const glowTex=(()=>{const c=document.createElement('canvas');c.width=c.height=128;const g=c.getContext('2d'),r=g.createRadialGradient(64,64,0,64,64,64);r.addColorStop(0,'#fff');r.addColorStop(.45,'rgba(255,255,255,.45)');r.addColorStop(1,'rgba(255,255,255,0)');g.fillStyle=r;g.fillRect(0,0,128,128);return new THREE.CanvasTexture(c);})();
 const glow=new THREE.Mesh(new THREE.CircleGeometry(13,64),new THREE.MeshBasicMaterial({map:glowTex,color:0x2bff7a,transparent:true,opacity:.12,depthWrite:false,blending:THREE.AdditiveBlending}));glow.rotation.x=-Math.PI/2;glow.position.y=-.37;glow.scale.set(1,.72,1);scene.add(glow);
 const ledMats=[],ledLights=[];const ledGroup=new THREE.Group();scene.add(ledGroup);
-[V(-2.4,TH+.35,-1.3),V(.3,TH+.35,-1.3)].forEach(p=>{const mat=new THREE.MeshStandardMaterial({color:0xf4f4f4,emissive:0x000000,roughness:.25});ledMats.push(mat);
+const LED_P=[V(-.4,TH+.35,TZ1),V(1.0,TH+.35,TZ0)];
+LED_P.forEach(p=>{const mat=new THREE.MeshStandardMaterial({color:0xf4f4f4,emissive:0x000000,roughness:.15,transparent:true,opacity:.9});ledMats.push(mat);
   const cube=new THREE.Mesh(new THREE.BoxGeometry(.55,.55,.55),mat);cube.position.copy(p);cube.castShadow=true;ledGroup.add(cube);
   const L=new THREE.PointLight(0xff3355,0,12,1.6);L.position.copy(p).add(V(0,.6,0));ledGroup.add(L);ledLights.push(L);});
 build.push({obj:ledGroup,delay:2.9,kind:'pop'});tag(ledGroup,'l');
@@ -892,7 +956,10 @@ function addMarble(seg,s){const m=new THREE.Mesh(GEO_M,M.steel);m.castShadow=tru
 for(let i=0;i<6;i++)addMarble('lift',1+i*2.2);
 for(let i=0;i<5;i++)addMarble('ret',SEG.ret.len-.4-i*.62);
 const GAP=.62,LIFT_V=1.6,G=11;
-function nextSeg(k){const S=P1.S;return{lift:'top',top:'g2w',g2w:S&&S.weiche===2?'w2':'w1',w1:'mid',w2:'mid',mid:S&&S.hebel===2?'h2':'h1',h1:'ret',h2:'ret',ret:'lift'}[k];}
+let autoLinks=true;                               /* automatische Wechselweiche: abwechselnd links/rechts */
+function nextSeg(k){const S=P1.S,h2=S&&S.hebel===2;
+  return{lift:'top',top:autoLinks?'a1':'a2',a1:S&&S.weiche===2?'w2':'w1',w1:'kw1',w2:'kw2',a2:'hA',hA:'khA',
+         kw1:h2?'h2':'h1',kw2:h2?'h2':'h1',khA:h2?'h2':'h1',h1:'k2h1',h2:'k2h2',k2h1:'ret',k2h2:'ret',ret:'lift'}[k];}
 function stepMarbles(dt){
   const S=P1.S,run=!!(S&&S.aufzug),open=!!(S&&S.stopp);
   const by={};marbles.forEach(o=>(by[o.seg]=by[o.seg]||[]).push(o));
@@ -902,12 +969,12 @@ function stepMarbles(dt){
       else{const t=frameAt(k,o.s).t;o.v+=(-t.y*G-.28*o.v)*dt;o.v=Math.min(9,Math.max(1.4,o.v));}
       let lim=len;if(idx>0&&list[idx-1].seg===k)lim=Math.min(lim,list[idx-1].s-GAP);
       let ns=Math.max(o.s,Math.min(o.s+o.v*dt,lim));if(ns<o.s+o.v*dt-1e-6&&k!=='lift')o.v=Math.max(1.4,o.v*.5);
-      if(ns>=len){const hold=(k==='top'&&!open)||(k==='ret'&&!run);const nx=nextSeg(k);const blocked=marbles.some(q=>q!==o&&q.seg===nx&&q.s<GAP);
-        if(hold||blocked){ns=len;o.v=1.4;}else{o.seg=nx;ns=Math.min(ns-len,GAP*.4);}}
+      if(ns>=len){const hold=(k==='a2'&&!open)||(k==='ret'&&!run);const nx=nextSeg(k);const blocked=marbles.some(q=>q!==o&&q.seg===nx&&q.s<GAP);
+        if(hold||blocked){ns=len;o.v=1.4;}else{o.seg=nx;ns=Math.min(ns-len,GAP*.4);if(k==='top')autoLinks=!autoLinks;}}
       o.s=ns;});}
   marbles.forEach(o=>{const f=frameAt(o.seg,o.s);
     if(o.seg==='lift')o.m.position.set(f.p.x,f.p.y,f.p.z+.05);
-    else if(TUBE[o.seg])o.m.position.copy(f.p);
+    else if(TUBE[o.seg]||NORAIL[o.seg])o.m.position.copy(f.p);
     else o.m.position.copy(f.p).addScaledVector(f.n,.3);
     o.m.rotation.x+=o.v*dt*3.2;o.m.rotation.z+=o.v*dt*1.7;});
 }
@@ -916,13 +983,13 @@ function stepMarbles(dt){
 const rings=[];const RING_G=new THREE.RingGeometry(.92,1,64);
 function ring(pos){const m=new THREE.Mesh(RING_G,new THREE.MeshBasicMaterial({color:0xff3b2f,transparent:true,side:THREE.DoubleSide,depthWrite:false}));
   m.rotation.x=-Math.PI/2;m.position.copy(pos);scene.add(m);rings.push({m,t:0});}
-const EVPOS={a:V(LIFT_X,LIFT_TOP+.4,.1),s:N.gate,w:N.lsw,h:N.wsw,l:V(-1,TH+.4,-1.3)};
+const EVPOS={a:V(CH_X,LIFT_TOP+.5,CH_Z),s:N.gate,w:N.w1sw,h:N.hsw,l:LED_P[0].clone().add(V(0,.4,0))};
 
 /* ---------- Kamera: Ziehen dreht, Rad/Zwei Finger zoomt, "Kugel folgen" haengt sich an eine Kugel ---------- */
 const stage=document.getElementById('stage');
-const HOT={a:V(LIFT_X,5.4,.7),s:N.gate,w:N.lsw,h:N.wsw,l:V(-1,TH+.7,-1.3),k:frameAt('top',SEG.top.len-1.3).p.clone().add(V(0,.9,0))};
+const HOT={a:V(CH_X,5.4,LIFT_Z),s:N.gate,w:N.w1sw,h:N.hsw,l:LED_P[0].clone().add(V(0,.7,0)),k:N.gate.clone().add(V(.9,1.1,-.35))};
 const hs={};for(const k in HOT)hs[k]=document.getElementById('hs_'+k);
-const OV_T=V(-.5,5.4,0),OV_R=48,FOLLOW_R=17;
+const OV_T=V(-.3,6.6,.4),OV_R=48,FOLLOW_R=17;
 const orb={az:.69,el:.24,d:1};
 const camPos=V(30,26,34),camTgt=V(0,7,0),wantP=V(0,0,0),wantT=V(0,0,0),v3=V(0,0,0);
 const clamp=(x,a,b)=>Math.min(b,Math.max(a,x));
@@ -962,7 +1029,7 @@ function intro(t){
 }
 
 /* ---------- Hauptschleife (laeuft mit der Bildrate des Displays, 120 Hz auf ProMotion) ---------- */
-const st={gate:0,w:A.w1,h:A.h1,led:0,chain:0,w1:1,w2:0,h1:1,h2:0};const col=new THREE.Color(),m4=new THREE.Matrix4();
+const st={gate:0,w:A.w1,h:A.h1,led:0,chain:0,auto:0,w1:1,w2:0,h1:1,h2:0};const col=new THREE.Color(),m4=new THREE.Matrix4();
 let last=performance.now(),first=true;
 function loop(now){
   const dt=Math.min(.05,(now-last)/1000);last=now;const S=P1.S,t=(now-T0)/1000;
@@ -994,10 +1061,10 @@ function loop(now){
   glow.material.color.copy(col);glow.material.opacity=(.3+.1*Math.sin(now/900))*(.4+.6*st.blk);
   if(S&&S.aufzug)st.chain=(st.chain+LIFT_V*dt)%CH_L;
   let ci=0;
-  for(let i=0;i<LINKS;i++){const d=(i*CH_L/LINKS+st.chain)%CH_L,H=LIFT_TOP-.5;let y,z;
-    if(d<H){y=.55+d;z=.42;}else if(d<H+1){y=LIFT_TOP;z=.42-(d-H)*.84;}else if(d<2*H+1){y=LIFT_TOP-(d-H-1);z=-.42;}else{y=.55;z=-.42+(d-2*H-1)*.84;}
-    m4.makeTranslation(LIFT_X,y,z+.15);chain.setMatrixAt(i,m4);
-    if(i%8===0&&ci<LINKS/8){m4.makeTranslation(LIFT_X,y,z+.15+(z>0?.2:-.2));carriers.setMatrixAt(ci++,m4);}}
+  for(let i=0;i<LINKS;i++){const d=i*CH_L/LINKS+st.chain,[x,y]=chainPos(d);
+    m4.makeTranslation(x,y,CH_Z);chain.setMatrixAt(i,m4);
+    if(i%11===0&&ci<LINKS/11){m4.makeTranslation(x,y,CH_Z+.22);carriers.setMatrixAt(ci++,m4);}}
+  st.auto+=((autoLinks?.45:-.45)-st.auto)*(1-Math.pow(.002,dt));autoArm.rotation.y=st.auto;
   chain.instanceMatrix.needsUpdate=true;carriers.instanceMatrix.needsUpdate=true;
   while(P1.events.length){const ev=P1.events.shift();if(EVPOS[ev])ring(EVPOS[ev]);}
   for(let i=rings.length-1;i>=0;i--){const r=rings[i];r.t+=dt;const s=.6+r.t*3.6;r.m.scale.set(s,s,s);r.m.material.opacity=Math.max(0,1-r.t/1.1);if(r.t>1.1){scene.remove(r.m);r.m.material.dispose();rings.splice(i,1);}}
