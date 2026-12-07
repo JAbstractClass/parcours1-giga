@@ -35,9 +35,9 @@ M5Canvas cv(&M5.Display);
 // ---------- Zustand der Anlage (vom Giga) ----------
 struct Zustand {
   bool da = false; unsigned long t = 0;
-  bool aufzug, leds, stopp, notaus, kugel, sensor, weihnacht, stau;
+  bool aufzug, leds, stopp, notaus, kugel, sensor, weihnacht, stau, lsu, lsb;
   int weiche = 1, hebel = 1, rssi = 0, lied = 0, styp = 0;
-  uint32_t kugeln = 0, uptime = 0, lauf = 0, flanken = 0;
+  uint32_t kugeln = 0, uptime = 0, lauf = 0, flanken = 0, ls = 0;
   char ampel = 'g', lampe = 'a';
   String grund, version, pegel, taster, m5, ip;
 } S;
@@ -147,6 +147,7 @@ void statusLesen(const char* payload) {
   S.kugel = j["kugel"]; S.sensor = j["sensor"]; S.weihnacht = j["weihnacht"]; S.stau = j["stau"];
   S.weiche = j["weiche"] | 1; S.hebel = j["hebel"] | 1; S.rssi = j["rssi"] | 0; S.lied = j["lied"] | 0; S.styp = j["styp"] | 0;
   S.kugeln = j["kugeln"] | 0; S.uptime = j["uptime"] | 0; S.lauf = j["lauf"] | 0; S.flanken = j["flanken"] | 0;
+  S.ls = j["ls"] | 0; S.lsu = j["lsu"] | false; S.lsb = j["lsb"] | false;
   const char* a = j["ampel"] | "g"; S.ampel = a[0];
   const char* l = j["lampe"] | "a"; S.lampe = l[0];
   S.grund = (const char*)(j["grund"] | ""); S.version = (const char*)(j["version"] | "");
@@ -341,7 +342,8 @@ void zeichneStatus() {
     zeile2(y, "Sensorpruefung", S.sensor ? "aktiv" : "aus"); y += d;
     String tl = S.taster.length() == 3 ? S.taster : "---";
     zeile2(y, "Taster L / M / R", String(tl[0] == '1' ? "GEDR." : "frei") + " / " + (tl[1] == '1' ? "GEDR." : "frei") + " / " + (tl[2] == '1' ? "GEDR." : "frei")); y += d;
-    zeile2(y, "Kugeln gezaehlt", String(S.kugeln));
+    zeile2(y, "Kugeln gezaehlt", String(S.kugeln)); y += d;
+    zeile2(y, "Lichtschranke  A7", String(S.ls) + (S.lsb ? " BLOCKIERT" : S.lsu ? " Murmel" : " frei"), S.lsb ? C_WARN : S.lsu ? C_OK : C_INK);
   } else {
     zeile2(y, "Anlage", S.ampel == 'g' ? "alles ok" : S.ampel == 'o' ? "kein Internet" : "Stoerung", S.ampel == 'g' ? C_OK : S.ampel == 'o' ? C_WARN : C_RED); y += d;
     String g = S.grund.length() ? S.grund : "-"; if (g.length() > 30) g = g.substring(0, 29) + "...";

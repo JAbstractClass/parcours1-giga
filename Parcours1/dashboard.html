@@ -327,6 +327,11 @@ body.xmas #stage{background:radial-gradient(90% 70% at 50% 40%,#18233a,var(--bg)
    <div class="rng" id="emp_r" style="padding-top:10px"><label><span>Empfindlichkeit</span><output id="emp_o">–</output></label><input type="range" id="emp" min="1" max="10" step="1"></div>
   </div>
 
+  <div class="card" id="ls_c">
+   <div class="sen" id="ls"><span class="led"></span><span class="tx"><b id="ls_s">Lichtschranke</b><small id="ls_p">–</small></span><span class="n"><b id="ls_n">0</b><small>Murmeln gezählt</small></span></div>
+   <div class="up" style="padding-top:12px"><button class="btn" data-c="z">Zähler auf 0</button><button class="btn" data-c="k">Neu einlernen</button></div>
+  </div>
+
   <div class="card">
    <div class="ch"><b>Fahrweg</b><span class="lbl" id="way_s">–</span></div>
    <div class="way"><span>Weiche 1<small>oben, vor dem Looping</small></span><div class="seg" data-c="w" data-f="weiche"><button data-v="1">Looping</button><button data-v="2">Vorbei</button></div></div>
@@ -340,7 +345,7 @@ body.xmas #stage{background:radial-gradient(90% 70% at 50% 40%,#18233a,var(--bg)
    <button class="row" id="z_k" data-go="cfg"><span class="ic"><svg class="i"><use href="#i-eye"/></svg></span><span class="tx"><b>Kugelsensor</b><small>–</small></span><svg class="i"><use href="#i-chev"/></svg></button>
    <button class="row" id="z_l" data-go="cfg"><span class="ic"><svg class="i"><use href="#i-bulb"/></svg></span><span class="tx"><b>Licht</b><small>–</small></span><svg class="i"><use href="#i-chev"/></svg></button>
    <button class="row" id="z_c" data-go="sys"><span class="ic"><svg class="i"><use href="#i-wifi"/></svg></span><span class="tx"><b>Verbindung</b><small>–</small></span><svg class="i"><use href="#i-chev"/></svg></button>
-   <button class="row" id="z_mic" data-go="sys"><span class="ic"><svg class="i"><use href="#i-pulse"/></svg></span><span class="tx"><b>Mikrofon (A7) · Sprechtaste</b><small>–</small><span class="bar" style="display:block"><i id="mic_p"></i></span></span><svg class="i"><use href="#i-chev"/></svg></button>
+   <button class="row" id="z_ls" data-go="cfg"><span class="ic"><svg class="i"><use href="#i-eye"/></svg></span><span class="tx"><b>Lichtschranke (A7)</b><small>–</small></span><svg class="i"><use href="#i-chev"/></svg></button>
    <button class="row" id="z_m" data-go="sys"><span class="ic"><svg class="i"><use href="#i-chip"/></svg></span><span class="tx"><b>M5Stack-Panel</b><small>–</small></span><svg class="i"><use href="#i-chev"/></svg></button>
    <button class="row" id="z_f" data-go="sys"><span class="ic"><svg class="i"><use href="#i-chip"/></svg></span><span class="tx"><b>Software</b><small>–</small></span><svg class="i"><use href="#i-chev"/></svg></button>
   </div>
@@ -478,7 +483,15 @@ function render(s){
   const q=s.rssi>=-55?4:s.rssi>=-67?3:s.rssi>=-75?2:1,ql=['','Schwach','Mittel','Gut','Sehr gut'][q];
   $('k_wl').textContent=ql;[...$('k_bars').children].forEach((e,i)=>e.classList.toggle('on',i<q));
   $('k_wls').textContent=s.rssi+' dBm · Antwort in '+lat+' ms';
-  if(s.mic){rowSet('z_mic',!!s.sprechen,(s.sprechen?'Sprechtaste gedrückt · ':'')+'Mittel '+s.mic[0]+' · Ausschlag '+s.mic[1]);$('mic_p').style.width=Math.min(100,s.mic[1]/10.24)+'%';}
+  if(s.ls!==undefined){
+   const lt=s.lsb?'Blockiert · Murmel hängt?':s.lsu?'Murmel im Strahl':'Strahl frei';
+   rowSet('z_ls',!!s.lsu,s.ls+' Murmeln · '+lt);
+   const e=$('ls');e.classList.toggle('on',!!s.lsu&&!s.lsb);e.classList.toggle('off',!!s.lsb);
+   $('ls_s').textContent=lt;
+   $('ls_p').textContent='A7 · letzte '+s.lsd+' ms im Strahl'+(s.lss?' · '+s.lss+' Störspitzen gefiltert':'');
+   const nb=$('ls_n');if(nb.textContent!==String(s.ls)){nb.textContent=s.ls;nb.classList.remove('bump');nb.offsetWidth;nb.classList.add('bump');}
+   if(p&&p.ls!==undefined&&s.ls>p.ls)log((s.ls-p.ls>1?(s.ls-p.ls)+' Murmeln':'Murmel')+' durch die Lichtschranke · '+s.ls);
+  }
   rowSet('z_m',s.m5==='ok',({ok:'Verbunden über MQTT · synchron',warte:'MQTT verbunden · wartet auf Lebenszeichen',getrennt:'Gefunden, aber nicht verbunden',verloren:'Verbindung verloren · Anlage gestoppt',aus:'Nicht gefunden'})[s.m5]||'–');
   rowSet('z_c',false,'WLAN '+ql.toLowerCase()+' · '+(amp==='o'?'kein Internet':'online')+' · '+lat+' ms');
   if(s.daten!==undefined){const b=s.daten+s.abrufe*7000;$('k_dat').textContent=b<1e6?Math.round(b/1e3)+' KB':(b/1e6).toFixed(1)+' MB';if(s.uptime>60)$('k_dat_s').textContent='≈ '+(b/s.uptime*3.6/1e3).toFixed(1)+' MB pro Stunde';}
@@ -582,6 +595,8 @@ const ACT=[
    ['sensor_an','Automatik gibt nur frei, wenn der Sensor eine Kugel meldet'],['sensor_typ','Erschütterungssensor (Shock) statt Reflexsensor'],
    ['sensor_empf','Shock: Empfindlichkeit',1,10,1,v=>v===10?'10 · maximal':v+''],['sensor_sperr','Shock: Mindestabstand zwischen zwei Kugeln',10,2000,10,ms],['sensor_inv','Reflex: Signal umkehren'],
    ['stopp_nach','Reflex: nach dem Durchrollen noch offen',0,1000,10,ms]]},
+ {t:'Lichtschranke',d:'DOUT an IN A7 · zählt Murmeln',test:['k','Neu einlernen'],extra:['z','Zähler auf 0'],p:[
+   ['ls_filter','Störfilter (Pegel muss so lange stabil sein)',0,20,1,v=>v?v+' ms':'aus'],['ls_sperr','Mindestabstand zwischen zwei Murmeln',0,500,5,ms]]},
  {t:'Lautsprecher',d:'P15 über 470 Ω oder lauter an M6 über 100 Ω',test:['j','An / Aus'],p:[['laut','Lautstärke',0,100,5,v=>v+' %'],['boost','Verstärkung (lauter, etwas verzerrter)',1,10,1,v=>v===1?'aus':v+'×']]},
  {t:'Licht',d:'Rainbow-LEDs an M1',test:['l','An / Aus'],p:[['led_blink','Status als Blinkcode zeigen']]},
  {t:'Überwachung',d:'Störungen und M5Stack-Verbindung',test:['x','Not-Aus'],p:[['stau_s','Kugelstau melden nach',0,300,5,v=>v?v+' s ohne Kugel':'aus'],['m5_waechter','Anlage stoppen, wenn das M5Stack nicht mehr antwortet']]}

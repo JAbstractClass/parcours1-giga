@@ -268,7 +268,11 @@ String statusJson() {
   s += ",\"zeit\":";      s += String((unsigned long)(zeitGesetzt ? time(NULL) : 0));   // Unix-Zeit (fuer die HTTPS-Pruefung am M5)
   s += ",\"stau\":";      s += stau ? "true" : "false";
   s += ",\"sprechen\":";  s += sprechen ? "true" : "false";
-  s += ",\"mic\":[";      s += String(micMitte); s += ","; s += String(micPP); s += "]";
+  s += ",\"ls\":";        s += String(lsZaehler);
+  s += ",\"lsu\":";       s += lsUnterbrochen ? "true" : "false";
+  s += ",\"lsb\":";       s += lsBlockiert() ? "true" : "false";
+  s += ",\"lsd\":";       s += String(lsDauer);
+  s += ",\"lss\":";       s += String(lsStoer);
   s += ",\"diag\":\"web " + String(dWeb) + " mqtt " + String(dMqtt) + " poll " + String(dPoll) + " send " + String(dSend) + " conn " + String(dConn) + " verb " + String(verbindungen) + " m5rssi " + String(m5Rssi) + "\"";
   s += ",\"m5\":";        s += m5Status();
   s += ",\"lauf\":";      s += String(laufSekunden());
@@ -366,7 +370,7 @@ void webLoop() {
     antwort(c, "application/json", statusJson());
   } else if (pfad.startsWith("/cmd")) {
     String cm = param(pfad, "c");
-    if (cm.length() == 1 && strchr("awhslxvj", cm[0])) befehl(cm[0]);
+    if (cm.length() == 1 && strchr("awhslxvjkz", cm[0])) befehl(cm[0]);
     antwort(c, "application/json", statusJson());
   } else if (pfad.startsWith("/einst")) {
     // /einst -> alle Werte, /einst?k=weiche_ms&v=800 -> setzen, /einst?reset=1 -> Startwerte

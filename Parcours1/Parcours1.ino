@@ -5,8 +5,7 @@
 // Taster: beim Start NICHT druecken - der Ruhezustand wird dann gemessen.
 // Bedienung per Taster:
 //   T_M (Mitte)  -> Kettenaufzug AN/AUS
-//   T_L (links)  -> Sprechtaste: gedrueckt halten und ins Mikrofon (A7) sprechen
-//                   (Weiche 1 schaltet man jetzt im Dashboard oder am M5)
+//   T_L (links)  -> Sprechtaste (ohne Funktion, seit das Mikrofon ausgebaut ist; A7 ist jetzt die Lichtschranke)
 //   T_R (rechts) -> Stellweiche mit Weichenhebel umschalten
 // Stoppstelle: oeffnet automatisch alle STOPP_INTERVALL_MS kurz, solange der Aufzug laeuft.
 //
@@ -16,6 +15,7 @@
 //   m = Taster-Rohwerte live an/aus      p = alle Analogpins
 //   x = alles stoppen   n = WLANs in Reichweite anzeigen
 //   g = GitHub-Verbindung testen   u = Update von GitHub jetzt laden   v = Servo-Test   j = Weihnachtsmodus
+//   k = Lichtschranke neu einlernen (Ruhepegel)   z = Murmelzaehler der Lichtschranke auf 0
 //
 // WLAN, Weboberflaeche und OTA-Update: siehe Web.ino und arduino_secrets.h
 
@@ -68,7 +68,11 @@ const int LAUTSPR_M6 = 13;     // PWM (Timer TIM12)
 const int LAUTSPR_M6_GND = 12; // bleibt LOW
 
 const int TASTER_L = A5;     // T_L = Sprechtaste
-const int MIKROFON = A7;     // Mikrofon-Modul, analoger Ausgang
+const int MIKROFON = A7;     // frueher Mikrofon - ausgebaut, A7 ist jetzt die Lichtschranke
+// Lichtschranke (digitaler Ausgang DOUT) an IN A7, Versorgung 3,3 V (A7 vertraegt hoechstens 3,3 V).
+// A7 (PA0) teilt sich beim STM32 die Interrupt-Leitung EXTI0 mit A6 (PC0, Shock-Sensor) -> kein attachInterrupt,
+// stattdessen tastet ein Timer den Pin mit 4 kHz ab (unabhaengig davon, wie lange loop() gerade haengt).
+const int LICHTSCHRANKE = A7;
 const int TASTER_M = A4;     // T_M
 const int TASTER_R = A3;     // T_R
 
@@ -101,6 +105,8 @@ int SENSOR_TYP         = 1;     // 0 = Reflex (Kugel liegt davor), 1 = Shock (Ku
 int SENSOR_SPERR_MS    = 150;   // Shock: Mindestabstand zwischen zwei Kugeln (Prellen der Feder ausblenden)
 int STAU_S             = 30;    // Kugelstau melden, wenn der Aufzug so lange laeuft, ohne dass eine Kugel ankommt (0 = aus)
 int M5_WAECHTER        = 1;     // 1 = Anlage stoppt, wenn das verbundene M5Stack nicht mehr antwortet
+int LS_FILTER_MS       = 2;     // Lichtschranke: so lange muss ein Pegel stabil sein, damit er zaehlt (filtert Stoerspitzen)
+int LS_SPERR_MS        = 20;    // Lichtschranke: Mindestabstand zwischen zwei Murmeln
 int SENSOR_EMPF        = 10;    // Shock: Empfindlichkeit 1..10. 10 = schon ein einziger Kontakt-Zucker zaehlt,
                                 // niedriger = es braucht mehr Zucker innerhalb von 50 ms (filtert Motor-Vibration)
 const unsigned long ENTPRELL_MS = 40;
@@ -263,6 +269,74 @@ void sensorUpdate() {
   }
 }
 
+// ---------- Lichtschranke an A7: zaehlt durchrollende Murmeln ----------
+// Ruhepegel (Strahl frei) wird beim Start eingelernt, egal ob das Modul bei Unterbrechung HIGH oder LOW meldet.
+// Gezaehlt wird, sobald der Strahl unterbrochen wird (nach LS_FILTER_MS stabil) - eine haengende Murmel zaehlt
+// also genau einmal. Bleibt der Strahl laenger als LS_BLOCK_MS unterbrochen, meldet der Status "blockiert".
+gpio_t lsGpio;
+mbed::Ticker lsTick;
+volatile bool lsRuhe = true;            // Rohpegel bei freiem Strahl
+volatile bool lsUnterbrochen = false;   // gefilterter Zustand
+volatile uint32_t lsZaehler = 0;        // Murmeln seit Neustart (bzw. seit 'z')
+volatile uint32_t lsStoer = 0;          // ausgefilterte kurze Spitzen (Diagnose: viele = Kabel/Versorgung pruefen)
+volatile uint32_t lsSeit = 0;           // millis() beim letzten Zustandswechsel
+volatile uint32_t lsLetzte = 0;         // millis() der letzten gezaehlten Murmel
+volatile uint32_t lsDauer = 0;          // so lange war der Strahl bei der letzten Murmel unterbrochen (ms)
+volatile uint16_t lsStabil = 0;         // Abtastungen in Folge mit neuem Pegel
+volatile uint16_t lsFilterTicks = 8;
+const unsigned long LS_BLOCK_MS = 3000;
+uint32_t lsGemeldet = 0;
+
+void lsIsr() {                          // alle 250 us
+  bool unterbr = gpio_read(&lsGpio) != lsRuhe;
+  if (unterbr == lsUnterbrochen) { if (lsStabil) lsStoer++; lsStabil = 0; return; }
+  if (++lsStabil < lsFilterTicks) return;
+  lsStabil = 0;
+  uint32_t jetzt = millis();
+  lsUnterbrochen = unterbr;
+  if (unterbr) {
+    if (jetzt - lsLetzte >= (uint32_t)LS_SPERR_MS || lsZaehler == 0) { lsZaehler++; lsLetzte = jetzt; }
+  } else {
+    lsDauer = jetzt - lsSeit;
+  }
+  lsSeit = jetzt;
+}
+
+// Ruhepegel einlernen: 50 ms lang messen, der haeufigere Pegel gilt als "frei"
+void lsEinlernen() {
+  int hoch = 0;
+  for (int i = 0; i < 50; i++) { hoch += gpio_read(&lsGpio); delay(1); }
+  core_util_critical_section_enter();
+  lsRuhe = hoch >= 25; lsUnterbrochen = false; lsStabil = 0; lsSeit = millis();
+  core_util_critical_section_exit();
+  Serial.print("Lichtschranke A7: frei = "); Serial.print(lsRuhe ? "HIGH" : "LOW");
+  Serial.println(hoch > 2 && hoch < 48 ? " (Pegel wackelt - Strahl/Verkabelung pruefen)" : "");
+}
+
+void lsSetup() {
+  gpio_init_in_ex(&lsGpio, digitalPinToPinName(LICHTSCHRANKE), PullUp);   // Pull-up schadet bei Push-Pull-Ausgang nicht
+  lsEinlernen();
+  lsTick.attach(&lsIsr, std::chrono::microseconds(250));
+}
+
+bool lsBlockiert() { return lsUnterbrochen && millis() - lsSeit > LS_BLOCK_MS; }
+
+void lsUpdate() {
+  lsFilterTicks = max(1, LS_FILTER_MS * 4);
+  uint32_t z = lsZaehler;
+  if (z != lsGemeldet) {
+    if (z > lsGemeldet) { letzteKugelT = millis(); stau = false; }   // Murmel unterwegs -> kein Stau
+    lsGemeldet = z;
+    Serial.print("Murmel Lichtschranke, Zaehler "); Serial.println(z);
+  }
+  static bool blockGemeldet = false;
+  bool b = lsBlockiert();
+  if (b != blockGemeldet) {
+    blockGemeldet = b;
+    Serial.println(b ? "Lichtschranke blockiert (Murmel haengt? Sonst 'k' = neu einlernen)" : "Lichtschranke wieder frei");
+  }
+}
+
 // ---------- Sprechtaste und Mikrofon ----------
 // Das Mikrofon an A7 wird per DMA mit 64 kHz gelesen (Arduino_AdvancedAnalog), je 4 Messwerte werden
 // gemittelt -> 16 kHz (die Rate, mit der Whisper arbeitet) mit weniger Rauschen. Gespeichert wird mit
@@ -298,6 +372,9 @@ void claudeOkSenden() {
 }
 
 void mikroSetup() {
+  mikroAn = false;                                 // Mikrofon ausgebaut, A7 gehoert der Lichtschranke
+  Serial.println("Mikrofon: ausgebaut (A7 = Lichtschranke)");
+  return;
   SDRAM.begin();
   aufnahme = (int16_t*)SDRAM.malloc(AUDIO_MAX * sizeof(int16_t));
   mikroAn = aufnahme && mikro.begin(AN_RESOLUTION_12, MIC_RATE * 4, 512, 64);   // Puffer fuer 0,5 s
@@ -398,6 +475,10 @@ void status() {
   Serial.print(" Hebel=");   Serial.print(hebel.stellung1 ? 1 : 2);
   Serial.print(" Stopp=");   Serial.print(stoppOffen ? "offen" : "zu");
   Serial.print(" LEDs=");    Serial.println(ledsAn ? "an" : "aus");
+  Serial.print("Lichtschranke A7: "); Serial.print(lsZaehler); Serial.print(" Murmeln, ");
+  Serial.print(lsBlockiert() ? "blockiert" : lsUnterbrochen ? "unterbrochen" : "frei");
+  Serial.print(", Pegel="); Serial.print(gpio_read(&lsGpio)); Serial.print(" (frei="); Serial.print(lsRuhe ? 1 : 0);
+  Serial.print("), letzte Unterbrechung "); Serial.print(lsDauer); Serial.print(" ms, Stoerspitzen "); Serial.println(lsStoer);
 }
 
 void tasterRoh() {
@@ -419,6 +500,8 @@ void scanAnalog() {
   Serial.print(" A10="); Serial.print(analogRead(A10));
   Serial.print(" A11="); Serial.println(analogRead(A11));
   pinMode(TASTER_L, INPUT_PULLUP); pinMode(TASTER_M, INPUT_PULLUP); pinMode(TASTER_R, INPUT_PULLUP);
+  for (int i = 0; i < N_SENSOR; i++) pinMode(SENSOR_PINS[i], INPUT_PULLUP);
+  gpio_init_in_ex(&lsGpio, digitalPinToPinName(LICHTSCHRANKE), PullUp);   // analogRead hat A7 auf Analog umgestellt
 }
 
 // Servo-Test ('v'): langsam ganz auf und zu fahren, damit man sieht, ob er ueberhaupt reagiert
@@ -555,6 +638,8 @@ bool befehl(char c) {
     case 'm': live = !live;         return true;
     case 'v': servoTest();          return true;
     case 'j': return setWeihnacht(!weihnacht);
+    case 'k': lsEinlernen();        return true;
+    case 'z': lsZaehler = 0; lsGemeldet = 0; Serial.println("Murmelzaehler auf 0"); return true;
   }
   return false;
 }
@@ -579,6 +664,7 @@ void setup() {
   for (int i = 0; i < N_SENSOR; i++) pinMode(SENSOR_PINS[i], INPUT_PULLUP);
   attachInterrupt(digitalPinToInterrupt(SENSOR_PINS[0]), stossIsr, CHANGE);
   pinMode(LAUTSPR_A, OUTPUT); lautsprecherStill();
+  lsSetup();
 
   Serial.println("Parcours 1 bereit.");
   Serial.println("a=Aufzug w=Stellweiche h=Weichenhebel s=Stoppstelle l=LEDs");
@@ -602,6 +688,7 @@ void loop() {
   stellUpdate(weiche);
   stellUpdate(hebel);
   sensorUpdate();
+  lsUpdate();
   musikUpdate();
   stoppUpdate();
   servoUpdate();

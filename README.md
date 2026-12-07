@@ -13,14 +13,16 @@ Ob der Build durchging: Tab **Actions** im Repo. Ist er rot, bleibt der Giga auf
 ## Bedienung
 
 - **Weboberfläche:** Laptop/Handy in den Hotspot „iPhone von mir“, dann die IP aus dem seriellen Monitor im Browser öffnen (bisher `http://172.20.10.2`). Mehrere Geräte gleichzeitig gehen.
-- **Taster:** Mitte (A4) = Aufzug an/aus, links (A5) = **Sprechtaste** (Mikrofon an A7), rechts (A3) = Weichenhebel. Beim Einschalten nicht drücken.
-- **Serieller Monitor** (115200 Baud, `./monitor.command`): `a` Aufzug, `w` Weiche, `h` Hebel, `s` Stoppstelle, `l` LEDs, `x` alles stoppen, `v` Servo-Test, `s` gibt eine Kugel frei (Stoppstelle kurz auf, dann zu), `?` Status, `t`/`m` Taster, `n` WLANs anzeigen, `g` GitHub-Verbindung testen, `u` Update von GitHub sofort laden.
+- **Taster:** Mitte (A4) = Aufzug an/aus, links (A5) = Sprechtaste (ohne Funktion, Mikrofon ausgebaut), rechts (A3) = Weichenhebel. Beim Einschalten nicht drücken.
+- **Serieller Monitor** (115200 Baud, `./monitor.command`): `a` Aufzug, `w` Weiche, `h` Hebel, `s` Stoppstelle, `l` LEDs, `x` alles stoppen, `v` Servo-Test, `s` gibt eine Kugel frei (Stoppstelle kurz auf, dann zu), `?` Status, `t`/`m` Taster, `n` WLANs anzeigen, `g` GitHub-Verbindung testen, `u` Update von GitHub sofort laden, `k` Lichtschranke neu einlernen, `z` Murmelzähler auf 0.
 
 ## Aktoren einstellen
 
 Im Dashboard oben rechts **Einstellen**: Geschwindigkeit des Aufzugs, Kraft und Stellweg beider Weichen, Winkel, Offen-Zeit, Tempo und Takt der Stoppstelle, Richtung umkehren, Blinkcode. Jeder Aktor hat einen Test-Knopf. Werte gelten sofort und werden auf dem Giga in `/fs/einst.txt` gespeichert (bleiben auch nach Neustart und Update). „Alles auf Startwerte zurücksetzen“ nimmt wieder die Werte aus dem Block *Kalibrierung* in `Parcours1.ino`.
 
 ## Kugelsensor und Weihnachtsmodus
+
+- **Lichtschranke an A7:** zählt jede Murmel, die durch den Strahl rollt (Dashboard-Karte „Lichtschranke“, M5 Status Seite 2, serieller Monitor). Der Pin wird per Timer mit 4 kHz abgetastet, denn A6 und A7 teilen sich beim STM32 dieselbe Interrupt-Leitung (EXTI0). Beim Start lernt der Giga, welcher Pegel „Strahl frei“ heißt. Dabei darf also keine Murmel im Strahl liegen, sonst `k` bzw. „Neu einlernen“. Die Murmel zählt, sobald sie den Strahl unterbricht; hängt sie länger als 3 s, steht „blockiert“ da. Einstellen → Lichtschranke: Störfilter (Standard 2 ms) und Mindestabstand zwischen zwei Murmeln (Standard 20 ms). Jede gezählte Murmel setzt auch die Kugelstau-Überwachung zurück.
 
 - Sensorart unter Einstellen → Stoppstelle wählen. **Shock-Sensor:** meldet den Aufprall der ankommenden Kugel (per Interrupt, auch sehr kurze Impulse), zählt sie und merkt sich „Kugel wartet“ bis zur nächsten Freigabe; „Mindestabstand“ blendet das Nachschwingen der Feder aus. **Reflex-Sensor:** Der Sensor schaut auf die Kugel, die vor der geschlossenen Stoppstelle wartet. Die Automatik öffnet die Stoppstelle nur, wenn er eine Kugel sieht, und schließt, sobald sie durchgerollt ist. Von Hand (Dashboard, Taste `s`) öffnet sie immer. Jede durchgerollte Kugel erhöht den Zähler („Kugeln durch“). Empfindlichkeit am Poti des Moduls einstellen. Ohne Sensor: unter Einstellen → Stoppstelle „Nur freigeben, wenn der Sensor eine Kugel sieht“ ausschalten.
 - Weihnachtsmodus: Im Dashboard ein Lied (MP3) hochladen. Der Browser wandelt es in 8 kHz/8 Bit um und schickt es in den Flash des Giga (`/fs/lied.raw`). Das Lied liegt **nicht** im Repo. Lautstärke unter Einstellen → Lautsprecher.
@@ -68,6 +70,7 @@ Beim Bauen wird daraus automatisch `Parcours1/Dashboard.h` erzeugt (`tools/html2
 | Rainbow-LED 1 / 2 | M1 Klemme 16 / 17 → GND | D16 / D17 |
 | Taster links / Mitte / rechts | A5 / A4 / A3 → GND | |
 | Kugelsensor (Shock B23 oder IR-Reflex B04) | VCC → **3,3 V** (nie 5 V), GND → GND, OUT → IN A6 | A6 |
+| Lichtschranke (digital) | VCC → **3,3 V**, GND → GND, DOUT → IN A7 | A7 |
 | Lautsprecher (2 Pins) | leise: Pin 1 → **P15** über **mind. 470 Ω**, Pin 2 → GND · laut: an **M6** über ca. 100 Ω (beide spielen gleichzeitig) | D15 · D12/D13 |
 | Statuslampe RGB-Modul (B09, optional) | R → A0/D18, G → A1/D19, B → A2, „–“ → GND | |
 
