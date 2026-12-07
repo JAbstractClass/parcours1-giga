@@ -119,10 +119,18 @@ def repo_bereit():
 def stt(u8):
     """u8 8 kHz -> s16 16 kHz -> Whisper ueber jl-minime."""
     x = (np.frombuffer(u8, dtype=np.uint8).astype(np.float32) - 128.0) / 128.0
-    x -= x.mean() if x.size else 0
-    pk = float(np.percentile(np.abs(x), 99.5)) if x.size else 0
-    if pk > 1e-3:
-        x *= 0.8 / pk
+    if x.size >= 5:
+        # Stoerspitzen vom Analogeingang (WLAN/Motoren) entfernen: Median ueber 5 Samples
+        st = np.lib.stride_tricks.sliding_window_view(np.pad(x, 2, mode="edge"), 5)
+        x = np.median(st, axis=1).astype(np.float32)
+        # Gleichanteil und Brummen unter ~80 Hz weg (einfacher Hochpass)
+        y = np.empty_like(x); a = 0.94; prev_x = prev_y = 0.0
+        for i, v in enumerate(x):
+            prev_y = a * (prev_y + v - prev_x); prev_x = v; y[i] = prev_y
+        x = y
+    pk = float(np.percentile(np.abs(x), 99.0)) if x.size else 0
+    if pk > 1e-4:
+        x = np.clip(x * (0.7 / pk), -1, 1)
     x16 = np.interp(np.arange(x.size * 2) / 2.0, np.arange(x.size), x) if x.size else x
     pcm = (np.clip(x16, -1, 1) * 32000).astype("<i2").tobytes()
     req = urllib.request.Request(MINIME_URL, data=pcm, method="POST",
@@ -420,6 +428,11 @@ class Handler(BaseHTTPRequestHandler):
             audio = self.body(MAX_AUDIO)
             if not audio or len(audio) < 2400:
                 return self.send_json(400, {"fehler": "Aufnahme zu kurz oder zu lang"})
+            try:                                  # letzte Aufnahme behalten (zum Pruefen von Pegel/Rauschen)
+                with open(os.path.join(BASE, "letzte_aufnahme.u8"), "wb") as f:
+                    f.write(audio)
+            except OSError:
+                pass
             return self.send_json(200, {"id": neuer_job(audio=audio, zustand=self.headers.get("X-P1-Status", ""))})
         if self.path == "/text":
             b = self.body(16 * 1024)
