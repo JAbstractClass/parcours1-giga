@@ -81,6 +81,9 @@ Regeln:
 - Wenn du dashboard.html aenderst, fuehre danach python3 tools/html2h.py aus.
 - Kompilieren kannst du hier nicht. Pruefe deine Aenderung deshalb besonders sorgfaeltig (Klammern, Typen, Deklarationsreihenfolge der .ino-Dateien).
 - Jede Firmware muss Web.ino mit dem OTA-Teil behalten.
+- Was nach "uebernehmen" automatisch aktiv wird: NUR Parcours1/ (GitHub baut, der Giga holt sich die Firmware).
+  Aenderungen an M5Panel/ (per USB am Mac aufspielen), server/ (auf dem Server einspielen) und mac/ (App neu bauen)
+  werden NICHT automatisch aktiv. Sag das in deiner Antwort ausdruecklich, wenn du dort etwas aenderst.
 - Wenn du etwas geaendert hast: git add und git commit mit einer kurzen deutschen Nachricht. NICHT pushen.
 - Bei reinen Fragen nichts aendern, nur antworten.
 
