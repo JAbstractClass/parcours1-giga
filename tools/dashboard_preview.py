@@ -12,7 +12,7 @@ GIGA = sys.argv[1] if len(sys.argv) > 1 else ""
 START = time.time()
 E = {"aufzug_pwm": 200, "aufzug_umk": 0, "weiche_pwm": 255, "weiche_ms": 750, "weiche_umk": 0, "hebel_pwm": 180,
      "hebel_ms": 350, "hebel_umk": 0, "stopp_zu": 60, "stopp_auf": 120, "stopp_ms": 180, "stopp_tempo": 0,
-     "stopp_auto": 1, "stopp_takt": 8000, "led_blink": 1, "sensor_an": 1, "sensor_inv": 0, "stopp_nach": 120, "laut": 100, "boost": 5, "sensor_typ": 1, "sensor_sperr": 150, "sensor_empf": 10, "stau_s": 30, "m5_waechter": 1, "ls_filter": 2, "ls_sperr": 20}
+     "stopp_auto": 1, "stopp_takt": 8000, "led_blink": 1, "sensor_an": 1, "sensor_inv": 0, "stopp_nach": 120, "laut": 100, "boost": 5, "sensor_typ": 1, "sensor_sperr": 150, "sensor_empf": 10, "stau_s": 30, "m5_waechter": 1, "ls_filter": 2, "ls_sperr": 20, "mess_s": 50, "strecke1": 2200, "strecke2": 1200, "s2_empf": 10, "s2_sperr": 500}
 E0 = dict(E)
 def einst(): return json.dumps({**{k: [v, E0[k]] for k, v in E.items()}, "gespeichert": True})
 S = {"aufzug": False, "leds": True, "stopp": False, "weiche": 1, "hebel": 1,
@@ -24,6 +24,10 @@ def status():
     S["kugel"] = int(time.time() / 1.5) % 3 != 0   # Sensor simulieren
     S["pegel"] = "A6=" + ("0" if S["kugel"] else "1"); S["styp"] = E["sensor_typ"]
     S["lsu"] = time.time() % 2.5 < 0.15; S["lsb"] = False; S["ls"] = int(time.time() / 2.5) - int(START / 2.5) + S.get("_ls0", 0); S["lsd"] = 31; S["lss"] = 0
+    ph = time.time() % 12; n = int((time.time() - START) / 12)
+    S["m1"] = [2310, n, 2290, 1 if ph < 2.3 else 0, int(ph * 1000) if ph < 2.3 else 0]
+    S["m2"] = [1740, n, 1760, 1 if 2.3 <= ph < 4.0 else 0, int((ph - 2.3) * 1000) if 2.3 <= ph < 4.0 else 0]
+    S["st"] = [E["strecke1"], E["strecke2"]]; S["mstoer"] = False; S["mh"] = ""; S["a8"] = 1023; S["f2"] = n * 4
     S["stoss"] = int((time.time() % 4.5) * 1000); S["flanken"] = int(time.time() * 7)
     s = {k: v for k, v in S.items() if k[0] != "_"}; s["uptime"] = int(time.time() - START)
     s["abrufe"] = s["uptime"] // 60 + 1; s["daten"] = s["abrufe"] * 8

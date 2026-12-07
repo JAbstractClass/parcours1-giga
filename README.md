@@ -14,13 +14,17 @@ Ob der Build durchging: Tab **Actions** im Repo. Ist er rot, bleibt der Giga auf
 
 - **Weboberfläche:** Laptop/Handy in den Hotspot „iPhone von mir“, dann die IP aus dem seriellen Monitor im Browser öffnen (bisher `http://172.20.10.2`). Mehrere Geräte gleichzeitig gehen.
 - **Taster:** Mitte (A4) = Aufzug an/aus, links (A5) = Sprechtaste (ohne Funktion, Mikrofon ausgebaut), rechts (A3) = Weichenhebel. Beim Einschalten nicht drücken.
-- **Serieller Monitor** (115200 Baud, `./monitor.command`): `a` Aufzug, `w` Weiche, `h` Hebel, `s` Stoppstelle, `l` LEDs, `x` alles stoppen, `v` Servo-Test, `s` gibt eine Kugel frei (Stoppstelle kurz auf, dann zu), `?` Status, `t`/`m` Taster, `n` WLANs anzeigen, `g` GitHub-Verbindung testen, `u` Update von GitHub sofort laden, `k` Lichtschranke neu einlernen, `z` Murmelzähler auf 0.
+- **Serieller Monitor** (115200 Baud, `./monitor.command`): `a` Aufzug, `w` Weiche, `h` Hebel, `s` Stoppstelle, `l` LEDs, `x` alles stoppen, `v` Servo-Test, `s` gibt eine Kugel frei (Stoppstelle kurz auf, dann zu), `?` Status, `t`/`m` Taster, `n` WLANs anzeigen, `g` GitHub-Verbindung testen, `u` Update von GitHub sofort laden, `k` Lichtschranke neu einlernen, `z` Murmelzähler auf 0, `q` Störung der Zeitmessung quittieren.
 
 ## Aktoren einstellen
 
 Im Dashboard oben rechts **Einstellen**: Geschwindigkeit des Aufzugs, Kraft und Stellweg beider Weichen, Winkel, Offen-Zeit, Tempo und Takt der Stoppstelle, Richtung umkehren, Blinkcode. Jeder Aktor hat einen Test-Knopf. Werte gelten sofort und werden auf dem Giga in `/fs/einst.txt` gespeichert (bleiben auch nach Neustart und Update). „Alles auf Startwerte zurücksetzen“ nimmt wieder die Werte aus dem Block *Kalibrierung* in `Parcours1.ino`.
 
 ## Kugelsensor und Weihnachtsmodus
+
+- **Zeitmessung:** Zwei Wege enden am Shock-Sensor unten (A8), der jede Murmel bekommt. **Weg 1:** Shock oben (A6) meldet die Murmel an der Stoppstelle, die Freigabe startet die Zeit, Shock unten stoppt sie (220 cm). **Weg 2:** Die Lichtschranke (A7) startet die Zeit, Shock unten stoppt sie (120 cm). Das Dashboard (Karte „Zeitmessung“) zeigt die letzte Zeit, den Schnitt und die Geschwindigkeit in km/h, das M5 die Geschwindigkeit unter Messwerte & Statistik. Sind auf beiden Wegen Murmeln unterwegs, bekommt die Ankunft unten der Weg, dessen bisheriger Schnitt besser passt.
+- **Störungen:** Kommt eine oben freigegebene oder durch die Lichtschranke gerollte Murmel nicht innerhalb von 50 s unten an, meldet der Giga eine Störung (rot, M5 piept). Quittieren: „Störung quittieren“ im Dashboard, `q` oder Aufzug neu starten. Kommt unten eine Murmel an, die keiner der beiden Sensoren gesehen hat, erscheint ein Hinweis (orange). Zeitgrenze und Bahnlängen: Einstellen → Zeitmessung.
+- **A8 ist am Giga ein reiner Analog-Pin** (kein `digitalRead`, kein Interrupt, kein Pull-up). Ein Timer liest ihn alle 200 µs direkt über ADC3. A8 und A9 deshalb nicht mit `analogRead` benutzen. Zeigt `?` beim Wert von A8 nur Unsinn oder Schwanken: 10 kΩ von A8 nach 3,3 V.
 
 - **Lichtschranke an A7:** zählt jede Murmel, die durch den Strahl rollt (Dashboard-Karte „Lichtschranke“, M5 Status Seite 2, serieller Monitor). Der Pin wird per Timer mit 4 kHz abgetastet, denn A6 und A7 teilen sich beim STM32 dieselbe Interrupt-Leitung (EXTI0). Beim Start lernt der Giga, welcher Pegel „Strahl frei“ heißt. Dabei darf also keine Murmel im Strahl liegen, sonst `k` bzw. „Neu einlernen“. Die Murmel zählt, sobald sie den Strahl unterbricht; hängt sie länger als 3 s, steht „blockiert“ da. Einstellen → Lichtschranke: Störfilter (Standard 2 ms) und Mindestabstand zwischen zwei Murmeln (Standard 20 ms). Jede gezählte Murmel setzt auch die Kugelstau-Überwachung zurück.
 
@@ -71,6 +75,7 @@ Beim Bauen wird daraus automatisch `Parcours1/Dashboard.h` erzeugt (`tools/html2
 | Taster links / Mitte / rechts | A5 / A4 / A3 → GND | |
 | Kugelsensor (Shock B23 oder IR-Reflex B04) | VCC → **3,3 V** (nie 5 V), GND → GND, OUT → IN A6 | A6 |
 | Lichtschranke (digital) | VCC → **3,3 V**, GND → GND, DOUT → IN A7 | A7 |
+| Shock-Sensor unten | VCC → **3,3 V**, GND → GND, OUT → IN A8 | A8 (nur analog) |
 | Lautsprecher (2 Pins) | leise: Pin 1 → **P15** über **mind. 470 Ω**, Pin 2 → GND · laut: an **M6** über ca. 100 Ω (beide spielen gleichzeitig) | D15 · D12/D13 |
 | Statuslampe RGB-Modul (B09, optional) | R → A0/D18, G → A1/D19, B → A2, „–“ → GND | |
 

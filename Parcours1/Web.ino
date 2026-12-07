@@ -197,7 +197,7 @@ void webStatusSeriell() {
 bool otaFehler() { return otaMeldung.length() > 0 && !otaMeldung.startsWith("Update laeuft"); }
 
 char ampel() {
-  if (notAus || otaFehler() || m5Verloren || stau) return 'r';
+  if (notAus || otaFehler() || m5Verloren || stau || messStoerung.length()) return 'r';
   if (!wlanOk || WiFi.status() != WL_CONNECTED || !internetOk) return 'o';
   return 'g';
 }
@@ -206,6 +206,7 @@ String ampelGrund() {
   if (notAus) return "Not-Aus";
   if (m5Verloren) return "Verbindung zum M5Stack verloren - Anlage gestoppt";
   if (stau) return "Kugelstau: seit " + String(STAU_S) + " s keine Kugel";
+  if (messStoerung.length()) return messStoerung;
   if (otaFehler()) return otaMeldung;
   if (!wlanOk || WiFi.status() != WL_CONNECTED) return "Kein WLAN";
   if (!internetOk) return "Kein Internet";
@@ -273,6 +274,13 @@ String statusJson() {
   s += ",\"lsb\":";       s += lsBlockiert() ? "true" : "false";
   s += ",\"lsd\":";       s += String(lsDauer);
   s += ",\"lss\":";       s += String(lsStoer);
+  s += ",\"m1\":[" + String(m1Letzte) + "," + String(m1N) + "," + String(m1N ? m1Summe / m1N : 0) + "," + String(n1) + "," + String(n1 ? millis() - q1[0] : 0) + "]";
+  s += ",\"m2\":[" + String(m2Letzte) + "," + String(m2N) + "," + String(m2N ? m2Summe / m2N : 0) + "," + String(n2) + "," + String(n2 ? millis() - q2[0] : 0) + "]";
+  s += ",\"st\":[" + String(STRECKE1_MM) + "," + String(STRECKE2_MM) + "]";
+  s += ",\"mstoer\":";    s += messStoerung.length() ? "true" : "false";
+  s += ",\"mh\":\"";      s += messHinweis; s += "\"";
+  s += ",\"a8\":";        s += String(a8Wert);
+  s += ",\"f2\":";        s += String(stoss2Flanken);
   s += ",\"diag\":\"web " + String(dWeb) + " mqtt " + String(dMqtt) + " poll " + String(dPoll) + " send " + String(dSend) + " conn " + String(dConn) + " verb " + String(verbindungen) + " m5rssi " + String(m5Rssi) + "\"";
   s += ",\"m5\":";        s += m5Status();
   s += ",\"lauf\":";      s += String(laufSekunden());
@@ -370,7 +378,7 @@ void webLoop() {
     antwort(c, "application/json", statusJson());
   } else if (pfad.startsWith("/cmd")) {
     String cm = param(pfad, "c");
-    if (cm.length() == 1 && strchr("awhslxvjkz", cm[0])) befehl(cm[0]);
+    if (cm.length() == 1 && strchr("awhslxvjkzq", cm[0])) befehl(cm[0]);
     antwort(c, "application/json", statusJson());
   } else if (pfad.startsWith("/einst")) {
     // /einst -> alle Werte, /einst?k=weiche_ms&v=800 -> setzen, /einst?reset=1 -> Startwerte

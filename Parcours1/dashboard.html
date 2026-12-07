@@ -105,6 +105,11 @@ body.amp-r #alert{display:flex}
 /* Fahrweg */
 .way{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:10px 0}
 .way+.way{border-top:1px solid var(--line)}
+.mzv{font:700 22px var(--sans);font-variant-numeric:tabular-nums;letter-spacing:-.02em;text-align:right;white-space:nowrap}
+.mzv small{display:block;font:12px var(--sans);color:var(--muted);letter-spacing:0;margin-top:2px}
+.mzv.run{color:var(--blue)}
+.mzh{font:13px var(--sans);color:#f5a524;padding-top:10px}.mzh:empty{display:none}
+.mzh.err{color:var(--red)}
 .way span{font:14px var(--sans)}
 .way span small{display:block;color:var(--muted);font-size:12px;margin-top:2px}
 .seg{display:flex;padding:3px;border-radius:14px;background:var(--bg);flex:none}
@@ -332,6 +337,14 @@ body.xmas #stage{background:radial-gradient(90% 70% at 50% 40%,#18233a,var(--bg)
    <div class="up" style="padding-top:12px"><button class="btn" data-c="z">Zähler auf 0</button><button class="btn" data-c="k">Neu einlernen</button></div>
   </div>
 
+  <div class="card" id="mz_c">
+   <div class="ch"><b>Zeitmessung</b><span class="lbl" id="mz_t">–</span></div>
+   <div class="way"><span>Shock oben → unten<small>A6 bis A8 · <i id="mz1n">0</i> Messungen</small></span><b class="mzv" id="mz1">–<small>–</small></b></div>
+   <div class="way"><span>Lichtschranke → unten<small>A7 bis A8 · <i id="mz2n">0</i> Messungen</small></span><b class="mzv" id="mz2">–<small>–</small></b></div>
+   <div class="mzh" id="mz_h"></div>
+   <div class="up" style="padding-top:12px"><button class="btn" data-c="q">Störung quittieren</button></div>
+  </div>
+
   <div class="card">
    <div class="ch"><b>Fahrweg</b><span class="lbl" id="way_s">–</span></div>
    <div class="way"><span>Weiche 1<small>oben, vor dem Looping</small></span><div class="seg" data-c="w" data-f="weiche"><button data-v="1">Looping</button><button data-v="2">Vorbei</button></div></div>
@@ -483,6 +496,23 @@ function render(s){
   const q=s.rssi>=-55?4:s.rssi>=-67?3:s.rssi>=-75?2:1,ql=['','Schwach','Mittel','Gut','Sehr gut'][q];
   $('k_wl').textContent=ql;[...$('k_bars').children].forEach((e,i)=>e.classList.toggle('on',i<q));
   $('k_wls').textContent=s.rssi+' dBm · Antwort in '+lat+' ms';
+  if(s.m1){
+   const fz=ms=>(ms/1000).toFixed(2).replace('.',',')+' s';
+   const sp=(ms,mm)=>mm&&ms?(mm/ms*3.6).toFixed(1).replace('.',',')+' km/h':'Strecke eintragen';
+   const seg=(i,m,mm)=>{const e=$('mz'+i),run=m[3]>0;e.classList.toggle('run',run);
+     e.firstChild.textContent=run?fz(m[4]):m[1]?fz(m[0]):'–';
+     e.lastChild.textContent=run?'läuft'+(m[3]>1?' · '+m[3]+' Murmeln':''):m[1]?sp(m[0],mm)+' · Ø '+fz(m[2]):'noch keine Messung';
+     $('mz'+i+'n').textContent=m[1];};
+   seg(1,s.m1,s.st[0]);seg(2,s.m2,s.st[1]);
+   $('mz_t').textContent=s.mstoer?'Störung':s.m1[3]||s.m2[3]?'Murmel unterwegs':'Bereit';
+   const h=$('mz_h');h.classList.toggle('err',!!s.mstoer);h.textContent=s.mstoer?s.grund:(s.mh||'');
+   if(p&&p.m1){
+    if(s.m1[1]>p.m1[1])log('Shock oben → unten: '+fz(s.m1[0])+(s.st[0]?' · '+sp(s.m1[0],s.st[0]):''));
+    if(s.m2[1]>p.m2[1])log('Lichtschranke → unten: '+fz(s.m2[0])+(s.st[1]?' · '+sp(s.m2[0],s.st[1]):''));
+    if(s.mstoer&&!p.mstoer){log('Störung: '+s.grund);toast('Störung Zeitmessung');}
+    if(s.mh&&s.mh!==p.mh)log('Hinweis: '+s.mh);
+   }
+  }
   if(s.ls!==undefined){
    const lt=s.lsb?'Blockiert · Murmel hängt?':s.lsu?'Murmel im Strahl':'Strahl frei';
    rowSet('z_ls',!!s.lsu,s.ls+' Murmeln · '+lt);
@@ -597,6 +627,12 @@ const ACT=[
    ['stopp_nach','Reflex: nach dem Durchrollen noch offen',0,1000,10,ms]]},
  {t:'Lichtschranke',d:'DOUT an IN A7 · zählt Murmeln',test:['k','Neu einlernen'],extra:['z','Zähler auf 0'],p:[
    ['ls_filter','Störfilter (Pegel muss so lange stabil sein)',0,20,1,v=>v?v+' ms':'aus'],['ls_sperr','Mindestabstand zwischen zwei Murmeln',0,500,5,ms]]},
+ {t:'Zeitmessung',d:'Shock oben A6 → Shock unten A8 · Lichtschranke A7 → Shock unten A8',test:['q','Störung quittieren'],p:[
+   ['mess_s','Murmel muss unten ankommen innerhalb',5,300,5,v=>v+' s'],
+   ['strecke1','Bahnlänge Shock oben → Shock unten',0,10000,10,v=>v?(v/10).toFixed(0)+' cm':'nicht eingetragen'],
+   ['strecke2','Bahnlänge Lichtschranke → Shock unten',0,10000,10,v=>v?(v/10).toFixed(0)+' cm':'nicht eingetragen'],
+   ['s2_empf','Shock unten: Empfindlichkeit',1,10,1,v=>v===10?'10 · maximal':v+''],
+   ['s2_sperr','Shock unten: Mindestabstand zwischen zwei Murmeln',10,3000,10,ms]]},
  {t:'Lautsprecher',d:'P15 über 470 Ω oder lauter an M6 über 100 Ω',test:['j','An / Aus'],p:[['laut','Lautstärke',0,100,5,v=>v+' %'],['boost','Verstärkung (lauter, etwas verzerrter)',1,10,1,v=>v===1?'aus':v+'×']]},
  {t:'Licht',d:'Rainbow-LEDs an M1',test:['l','An / Aus'],p:[['led_blink','Status als Blinkcode zeigen']]},
  {t:'Überwachung',d:'Störungen und M5Stack-Verbindung',test:['x','Not-Aus'],p:[['stau_s','Kugelstau melden nach',0,300,5,v=>v?v+' s ohne Kugel':'aus'],['m5_waechter','Anlage stoppen, wenn das M5Stack nicht mehr antwortet']]}

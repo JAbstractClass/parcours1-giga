@@ -6,7 +6,7 @@
 // Themen:
 //   p1/status   Giga -> M5   Zustand als JSON (wie /status), 4x pro Sekunde
 //   p1/einst    Giga -> M5   alle Einstellungen als JSON (wie /einst), nach jeder Aenderung
-//   p1/cmd      M5 -> Giga   ein Befehlsbuchstabe (a w h s l x v j k z)
+//   p1/cmd      M5 -> Giga   ein Befehlsbuchstabe (a w h s l x v j k z q)
 //   p1/set      M5 -> Giga   "schluessel=wert", z. B. "weiche_ms=800"
 //   p1/lampe    M5 -> Giga   Testfarbe der Statuslampe (a g o r b w 0)
 //   p1/get      M5 -> Giga   Einstellungen neu senden
@@ -54,7 +54,7 @@ void mqttNachricht(int groesse) {
   }
   if (thema == "p1/claude/ok") { claudeOk = text; return; }   // "<job>:ja" oder "<job>:nein", in der Hauptschleife gesendet
   if (thema == "p1/token") { if (text.length() >= 24 && text.length() < 100) p1Token = text; return; }
-  if (thema == "p1/cmd" && text.length() == 1 && strchr("awhslxvjkz", text[0])) { befehl(text[0]); statusT = 0; }
+  if (thema == "p1/cmd" && text.length() == 1 && strchr("awhslxvjkzq", text[0])) { befehl(text[0]); statusT = 0; }
   else if (thema == "p1/set") {
     int e = text.indexOf('=');
     if (e > 0 && einstSetzen(text.substring(0, e), text.substring(e + 1).toInt())) { einstAnwenden(); einstSpeichern(); }

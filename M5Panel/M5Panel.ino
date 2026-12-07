@@ -37,7 +37,7 @@ struct Zustand {
   bool da = false; unsigned long t = 0;
   bool aufzug, leds, stopp, notaus, kugel, sensor, weihnacht, stau, lsu, lsb;
   int weiche = 1, hebel = 1, rssi = 0, lied = 0, styp = 0;
-  uint32_t kugeln = 0, uptime = 0, lauf = 0, flanken = 0, ls = 0;
+  uint32_t kugeln = 0, uptime = 0, lauf = 0, flanken = 0, ls = 0, m1 = 0, m2 = 0, st1 = 0, st2 = 0;
   char ampel = 'g', lampe = 'a';
   String grund, version, pegel, taster, m5, ip;
 } S;
@@ -147,6 +147,7 @@ void statusLesen(const char* payload) {
   S.kugel = j["kugel"]; S.sensor = j["sensor"]; S.weihnacht = j["weihnacht"]; S.stau = j["stau"];
   S.weiche = j["weiche"] | 1; S.hebel = j["hebel"] | 1; S.rssi = j["rssi"] | 0; S.lied = j["lied"] | 0; S.styp = j["styp"] | 0;
   S.kugeln = j["kugeln"] | 0; S.uptime = j["uptime"] | 0; S.lauf = j["lauf"] | 0; S.flanken = j["flanken"] | 0;
+  S.m1 = j["m1"][0] | 0; S.m2 = j["m2"][0] | 0; S.st1 = j["st"][0] | 0; S.st2 = j["st"][1] | 0;
   S.ls = j["ls"] | 0; S.lsu = j["lsu"] | false; S.lsb = j["lsb"] | false;
   const char* a = j["ampel"] | "g"; S.ampel = a[0];
   const char* l = j["lampe"] | "a"; S.lampe = l[0];
@@ -444,7 +445,9 @@ void zeichneStats() {
     snprintf(b, sizeof(b), "%lu:%02lu min", (unsigned long)(S.lauf / 60), (unsigned long)(S.lauf % 60)); zeile2(y, "Aufzug gelaufen", b); y += d;
     snprintf(b, sizeof(b), "%d %%", (int)(S.lauf * 100 / up)); zeile2(y, "Auslastung", b); y += d;
     zeile2(y, "Stoerungen gemeldet", String(stoerungen), stoerungen ? C_WARN : C_INK); y += d;
-    zeile2(y, "Verbindungsabbrueche", String(abbrueche), abbrueche ? C_WARN : C_INK);
+    zeile2(y, "Verbindungsabbrueche", String(abbrueche), abbrueche ? C_WARN : C_INK); y += d;
+    snprintf(b, sizeof(b), "%.1f / %.1f km/h", S.m1 ? S.st1 * 3.6 / S.m1 : 0.0, S.m2 ? S.st2 * 3.6 / S.m2 : 0.0);
+    zeile2(y, "Tempo A6>A8 / A7>A8", b);
   }
   tastenLeiste("Zurueck", "Weiter", "");
 }

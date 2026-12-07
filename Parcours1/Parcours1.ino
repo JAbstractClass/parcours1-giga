@@ -16,6 +16,12 @@
 //   x = alles stoppen   n = WLANs in Reichweite anzeigen
 //   g = GitHub-Verbindung testen   u = Update von GitHub jetzt laden   v = Servo-Test   j = Weihnachtsmodus
 //   k = Lichtschranke neu einlernen (Ruhepegel)   z = Murmelzaehler der Lichtschranke auf 0
+//   q = Stoerung der Zeitmessung quittieren
+//
+// Zeitmessung: zwei Wege enden beide am Shock-Sensor unten (A8), der jede Murmel bekommt:
+//   Weg 1: Shock oben (A6, Stoppstelle) -> Freigabe startet die Zeit -> Shock unten (220 cm)
+//   Weg 2: Lichtschranke (A7) startet die Zeit -> Shock unten
+//   Kommt eine gestartete Murmel nicht innerhalb MESS_TIMEOUT_S unten an -> Stoerung.
 //
 // WLAN, Weboberflaeche und OTA-Update: siehe Web.ino und arduino_secrets.h
 
@@ -73,6 +79,9 @@ const int MIKROFON = A7;     // frueher Mikrofon - ausgebaut, A7 ist jetzt die L
 // A7 (PA0) teilt sich beim STM32 die Interrupt-Leitung EXTI0 mit A6 (PC0, Shock-Sensor) -> kein attachInterrupt,
 // stattdessen tastet ein Timer den Pin mit 4 kHz ab (unabhaengig davon, wie lange loop() gerade haengt).
 const int LICHTSCHRANKE = A7;
+// Zweiter Shock-Sensor (unten) an IN A8, Versorgung 3,3 V. A8 ist am Giga ein reiner Analog-Pin (PC2_C, ADC3):
+// kein digitalRead, kein Interrupt. Ein Timer liest ihn alle 200 us direkt ueber die ADC3-Register.
+// (Die AdvancedADC-Bibliothek ginge nicht: sie taktet ADC3 mit TIM3, und TIM3 macht die PWM der Weiche an D7.)
 const int TASTER_M = A4;     // T_M
 const int TASTER_R = A3;     // T_R
 
@@ -107,6 +116,11 @@ int STAU_S             = 30;    // Kugelstau melden, wenn der Aufzug so lange la
 int M5_WAECHTER        = 1;     // 1 = Anlage stoppt, wenn das verbundene M5Stack nicht mehr antwortet
 int LS_FILTER_MS       = 2;     // Lichtschranke: so lange muss ein Pegel stabil sein, damit er zaehlt (filtert Stoerspitzen)
 int LS_SPERR_MS        = 20;    // Lichtschranke: Mindestabstand zwischen zwei Murmeln
+int MESS_TIMEOUT_S     = 50;    // so lange darf eine Murmel von Sensor zu Sensor brauchen, sonst Stoerung
+int STRECKE1_MM        = 2200;  // Bahnlaenge Shock oben (Stoppstelle) -> Shock unten, fuer die Geschwindigkeit
+int STRECKE2_MM        = 1200;  // Bahnlaenge Lichtschranke -> Shock unten
+int S2_EMPF            = 10;    // Shock unten: Empfindlichkeit 1..10 (wie SENSOR_EMPF)
+int S2_SPERR_MS        = 500;   // Shock unten: Mindestabstand zwischen zwei Murmeln (Nachhuepfen ausblenden)
 int SENSOR_EMPF        = 10;    // Shock: Empfindlichkeit 1..10. 10 = schon ein einziger Kontakt-Zucker zaehlt,
                                 // niedriger = es braucht mehr Zucker innerhalb von 50 ms (filtert Motor-Vibration)
 const unsigned long ENTPRELL_MS = 40;
@@ -133,6 +147,7 @@ bool m5Verloren = false;        // Verbindung zum M5Stack weg -> sicherer Zustan
 bool einstSenden = false;
 String statusJson();       // Einstellungen per MQTT neu an das M5 schicken
 bool stau = false;              // Stoerung: Aufzug laeuft, aber seit STAU_S keine Kugel
+String messStoerung = "";       // Stoerung der Zeitmessung (Murmel nicht angekommen), leer = keine
 unsigned long letzteKugelT = 0;
 unsigned long laufMs = 0, laufSeit = 0;   // Betriebszeit des Aufzugs seit Neustart
 // Diagnose: laengste Dauer je Teil der Hauptschleife in den letzten 3 s (im Status als "diag")
@@ -204,7 +219,7 @@ void setAufzug(bool an) {
   if (an && !aufzugAn) laufSeit = millis();
   if (!an && aufzugAn) laufMs += millis() - laufSeit;
   aufzugAn = an;
-  if (an) { notAus = false; m5Verloren = false; stau = false; letzteKugelT = millis(); }   // Starten quittiert Stoerungen
+  if (an) { notAus = false; m5Verloren = false; stau = false; messStoerung = ""; letzteKugelT = millis(); }   // Starten quittiert Stoerungen
   int v = an ? AUFZUG_PWM : 0;
   motor(AUFZUG_A, AUFZUG_B, AUFZUG_UMKEHREN ? -v : v);
   stoppZeit = millis();
@@ -241,21 +256,28 @@ uint32_t stossGesehen = 0;
 unsigned long stossZeit = 0;
 void stossIsr() { stossFlanken++; }
 
+// Shock-Auswertung (fuer A6 und A8): f = bisher gezaehlte Flanken. Eine Kugel gilt als erkannt, wenn innerhalb
+// von 50 ms genug Flanken kommen (Empfindlichkeit) und seit der letzten Kugel sperrMs vergangen sind.
+bool stossPruefen(uint32_t f, uint32_t& gesehen, uint32_t& burstF, unsigned long& burstT, bool& burst, unsigned long& zeit, int empf, int sperrMs) {
+  if (burst && millis() - burstT > 50) burst = false;                 // zu wenig Zucker: war nur Rauschen
+  if (f == gesehen) return false;
+  if (!burst) { burst = true; burstT = millis(); burstF = gesehen; }
+  gesehen = f;
+  uint32_t noetig = 11 - constrain(empf, 1, 10);
+  if (f - burstF >= noetig && millis() - zeit >= (unsigned long)sperrMs) {   // neue Kugel, nicht nur Nachschwingen
+    burst = false;
+    zeit = millis();
+    return true;
+  }
+  return false;
+}
+
 void sensorUpdate() {
   if (SENSOR_TYP == 1) {
-    uint32_t f = stossFlanken;
     static uint32_t burstF = 0; static unsigned long burstT = 0; static bool burst = false;
-    if (burst && millis() - burstT > 50) burst = false;               // zu wenig Zucker: war nur Rauschen
-    if (f != stossGesehen) {
-      if (!burst) { burst = true; burstT = millis(); burstF = stossGesehen; }
-      stossGesehen = f;
-      uint32_t noetig = 11 - constrain(SENSOR_EMPF, 1, 10);
-      if (f - burstF >= noetig && millis() - stossZeit >= (unsigned long)SENSOR_SPERR_MS) {   // neue Kugel, nicht nur Nachschwingen
-        burst = false;
-        stossZeit = millis();
-        kugelDa = true;                               // wartet jetzt an der Stoppstelle, bis freigegeben wird
-        if (SENSOR_AN) { kugelZaehler++; letzteKugelT = millis(); stau = false; Serial.print("Kugel angekommen (Stoss), Zaehler "); Serial.println(kugelZaehler); }
-      }
+    if (stossPruefen(stossFlanken, stossGesehen, burstF, burstT, burst, stossZeit, SENSOR_EMPF, SENSOR_SPERR_MS)) {
+      kugelDa = true;                               // wartet jetzt an der Stoppstelle, bis freigegeben wird
+      if (SENSOR_AN) { kugelZaehler++; letzteKugelT = millis(); stau = false; Serial.print("Kugel angekommen (Stoss), Zaehler "); Serial.println(kugelZaehler); }
     }
     return;
   }
@@ -267,6 +289,151 @@ void sensorUpdate() {
     kugelWeg = millis();
     if (SENSOR_AN) { kugelZaehler++; letzteKugelT = millis(); stau = false; Serial.print("Kugel durch, Zaehler "); Serial.println(kugelZaehler); }
   }
+}
+
+// ---------- Shock-Sensor unten an A8 (reiner Analog-Pin, per ADC3-Register abgetastet) ----------
+mbed::Ticker a8Tick;
+volatile uint32_t stoss2Flanken = 0;    // Pegelwechsel an A8 (wie stossFlanken an A6)
+volatile uint32_t stoss2T = 0;          // millis() der ersten Flanke eines Stosses (nach >= 30 ms Ruhe) = Ankunftszeit
+volatile uint32_t stoss2LetzteT = 0;
+volatile uint16_t a8Wert = 0;           // letzter Messwert, auf 0..1023 skaliert (Diagnose)
+volatile bool a8Hoch = true;
+uint32_t a8Voll = 65535;                // Vollausschlag des ADC (haengt von der Aufloesung ab, die mbed eingestellt hat)
+bool a8Ok = false;
+uint32_t s2Gesehen = 0, s2BurstF = 0; unsigned long s2BurstT = 0, s2Zeit = 0; bool s2Burst = false;
+const uint32_t ADC_CR_RS = ADC_CR_ADCAL | ADC_CR_JADSTP | ADC_CR_ADSTP | ADC_CR_JADSTART | ADC_CR_ADSTART | ADC_CR_ADDIS | ADC_CR_ADEN;
+
+// CR-Bits vom Typ "rs" nie zuruecklesen und wieder schreiben (wie LL_ADC_Enable / LL_ADC_REG_StartConversion)
+void adc3Setzen(uint32_t bit) { ADC3->CR = (ADC3->CR & ~ADC_CR_RS) | bit; }
+
+void a8Isr() {                          // alle 200 us
+  if (!(ADC3->CR & ADC_CR_ADEN)) return;
+  if (ADC3->ISR & ADC_ISR_EOC) {
+    uint32_t v = ADC3->DR;              // Lesen loescht EOC
+    a8Wert = v * 1023 / a8Voll;
+    bool h = a8Hoch ? v > a8Voll * 2 / 5 : v > a8Voll * 3 / 5;   // Schaltschwellen mit Hysterese
+    if (h != a8Hoch) {
+      a8Hoch = h;
+      uint32_t t = millis();
+      if (t - stoss2LetzteT > 30) stoss2T = t;
+      stoss2LetzteT = t;
+      stoss2Flanken++;
+    }
+  }
+  if (!(ADC3->CR & ADC_CR_ADSTART)) adc3Setzen(ADC_CR_ADSTART);   // naechste Wandlung
+}
+
+void a8Setup() {
+  analogRead(A8);                       // mbed richtet ADC3 ein: Takt, Kalibrierung, Kanal INP0, Analogschalter PC2_C
+  uint32_t res = (ADC3->CFGR & ADC_CFGR_RES) >> ADC_CFGR_RES_Pos;
+  a8Voll = res == 0 ? 65535 : (res == 1 || res == 5) ? 16383 : (res == 2 || res == 6) ? 4095 : res == 3 ? 1023 : 255;
+  ADC3->ISR = ADC_ISR_ADRDY;
+  if (!(ADC3->CR & ADC_CR_ADEN)) adc3Setzen(ADC_CR_ADEN);
+  unsigned long t = millis();
+  while (!(ADC3->ISR & ADC_ISR_ADRDY) && millis() - t < 20) {}
+  a8Ok = (ADC3->CR & ADC_CR_ADEN) != 0;
+  adc3Setzen(ADC_CR_ADSTART);
+  t = millis();
+  while (!(ADC3->ISR & ADC_ISR_EOC) && millis() - t < 5) {}
+  uint32_t v = ADC3->DR;
+  a8Hoch = v > a8Voll / 2;              // Ruhepegel uebernehmen, damit der Start keine Flanke zaehlt
+  a8Wert = v * 1023 / a8Voll;
+  adc3Setzen(ADC_CR_ADSTART);
+  a8Tick.attach(&a8Isr, std::chrono::microseconds(200));
+  Serial.print("Shock unten A8: "); Serial.print(a8Ok ? "ADC3 laeuft" : "ADC3 startet nicht");
+  Serial.print(", Ruhewert "); Serial.print(a8Wert); Serial.println("/1023");
+}
+
+// ---------- Zeitmessung: Weg 1 Shock oben (A6) -> Shock unten (A8), Weg 2 Lichtschranke (A7) -> Shock unten ----------
+// Je Weg eine Warteschlange mit Startzeiten, damit auch mehrere Murmeln gleichzeitig unterwegs sein duerfen.
+const int MQ = 8;
+unsigned long q1[MQ], q2[MQ];           // Weg 1: Freigabezeiten an der Stoppstelle, Weg 2: Zeiten an der Lichtschranke
+int n1 = 0, n2 = 0;
+uint32_t m1Letzte = 0, m1N = 0, m1Summe = 0;   // Weg 1: letzte Zeit (ms), Anzahl, Summe fuer den Schnitt
+uint32_t m2Letzte = 0, m2N = 0, m2Summe = 0;
+unsigned long letzteAnkunft2 = 0;
+String messHinweis = ""; unsigned long messHinweisT = 0;
+
+void qRein(unsigned long* q, int& n, unsigned long t) {
+  if (n == MQ) { for (int i = 1; i < MQ; i++) q[i - 1] = q[i]; n--; }   // voll: aelteste verwerfen
+  q[n++] = t;
+}
+unsigned long qRaus(unsigned long* q, int& n) {
+  unsigned long t = q[0];
+  for (int i = 1; i < n; i++) q[i - 1] = q[i];
+  n--;
+  return t;
+}
+
+void messHinweisSetzen(const String& h) {
+  messHinweis = h; messHinweisT = millis();
+  Serial.print("Hinweis Zeitmessung: "); Serial.println(h);
+}
+void messStoerungSetzen(const String& g) {
+  if (!messStoerung.length()) messStoerung = g;
+  Serial.print("STOERUNG: "); Serial.println(g);
+}
+void messQuittieren() {
+  messStoerung = ""; messHinweis = ""; n1 = n2 = 0;
+  Serial.println("Zeitmessung: Stoerung quittiert");
+}
+void messZeitAusgeben(const char* was, uint32_t ms, int mm) {
+  Serial.print(was); Serial.print(ms / 1000.0f, 3); Serial.print(" s");
+  if (mm > 0 && ms > 0) { Serial.print(", "); Serial.print((float)mm / ms * 3.6f, 1); Serial.print(" km/h"); }
+  Serial.println();
+}
+
+// Freigabe einer gemeldeten Murmel an der Stoppstelle: Weg 1 startet
+void messStart() { qRein(q1, n1, millis()); }
+
+// Murmel an der Lichtschranke (t = Zeitpunkt aus dem Timer-Interrupt): Weg 2 startet
+void messLs(unsigned long t) { qRein(q2, n2, t); }
+
+// Wie gut passt eine Ankunft nach "dauer" ms zu einem Weg? Kleiner = besser.
+// Mit bekanntem Schnitt: Abstand dazu, sonst die Dauer selbst (die aelteste Murmel kommt zuerst).
+unsigned long messAbweichung(unsigned long dauer, uint32_t n, uint32_t summe) {
+  if (!n) return dauer;
+  unsigned long schnitt = summe / n;
+  return dauer > schnitt ? dauer - schnitt : schnitt - dauer;
+}
+
+// Murmel am Shock-Sensor unten: gehoert zur aeltesten Murmel des Wegs, der zeitlich besser passt
+void messUnten(unsigned long t) {
+  bool w1 = n1 > 0 && t >= q1[0], w2 = n2 > 0 && t >= q2[0];
+  if (w1 && w2) {
+    bool beideBekannt = m1N && m2N;
+    unsigned long a1 = beideBekannt ? messAbweichung(t - q1[0], m1N, m1Summe) : t - q1[0];
+    unsigned long a2 = beideBekannt ? messAbweichung(t - q2[0], m2N, m2Summe) : t - q2[0];
+    if (a1 <= a2) w2 = false; else w1 = false;
+  }
+  if (w1) {
+    m1Letzte = t - qRaus(q1, n1); m1N++; m1Summe += m1Letzte; letzteAnkunft2 = t;
+    messZeitAusgeben("Weg 1, Shock oben -> unten: ", m1Letzte, STRECKE1_MM);
+  } else if (w2) {
+    m2Letzte = t - qRaus(q2, n2); m2N++; m2Summe += m2Letzte; letzteAnkunft2 = t;
+    messZeitAusgeben("Weg 2, Lichtschranke -> unten: ", m2Letzte, STRECKE2_MM);
+  } else if (t - letzteAnkunft2 > 2000) {   // kurz nach einer Ankunft: Nachhuepfen, kein Hinweis
+    messHinweisSetzen("Murmel unten (A8) angekommen, die weder oben (A6) noch an der Lichtschranke (A7) erkannt wurde");
+  }
+}
+
+void messUpdate() {
+  if (stossPruefen(stoss2Flanken, s2Gesehen, s2BurstF, s2BurstT, s2Burst, s2Zeit, S2_EMPF, S2_SPERR_MS)) {
+    unsigned long t = stoss2T;
+    if (millis() - t > 1000) t = millis();
+    Serial.println("Shock unten: Murmel angekommen");
+    messUnten(t);
+  }
+  unsigned long grenze = (unsigned long)MESS_TIMEOUT_S * 1000UL;
+  if (n1 > 0 && millis() - q1[0] > grenze) {
+    qRaus(q1, n1);
+    messStoerungSetzen("Murmel oben (A6) freigegeben, aber nach " + String(MESS_TIMEOUT_S) + " s nicht unten (A8) angekommen");
+  }
+  if (n2 > 0 && millis() - q2[0] > grenze) {
+    qRaus(q2, n2);
+    messStoerungSetzen("Murmel durch die Lichtschranke (A7), aber nach " + String(MESS_TIMEOUT_S) + " s nicht unten (A8) angekommen");
+  }
+  if (messHinweis.length() && millis() - messHinweisT > 60000) messHinweis = "";
 }
 
 // ---------- Lichtschranke an A7: zaehlt durchrollende Murmeln ----------
@@ -282,6 +449,7 @@ volatile uint32_t lsStoer = 0;          // ausgefilterte kurze Spitzen (Diagnose
 volatile uint32_t lsSeit = 0;           // millis() beim letzten Zustandswechsel
 volatile uint32_t lsLetzte = 0;         // millis() der letzten gezaehlten Murmel
 volatile uint32_t lsDauer = 0;          // so lange war der Strahl bei der letzten Murmel unterbrochen (ms)
+volatile uint32_t lsZeiten[8];          // Zeitpunkt (millis) der letzten 8 Murmeln, Index = Zaehlerstand & 7
 volatile uint16_t lsStabil = 0;         // Abtastungen in Folge mit neuem Pegel
 volatile uint16_t lsFilterTicks = 8;
 const unsigned long LS_BLOCK_MS = 3000;
@@ -295,7 +463,7 @@ void lsIsr() {                          // alle 250 us
   uint32_t jetzt = millis();
   lsUnterbrochen = unterbr;
   if (unterbr) {
-    if (jetzt - lsLetzte >= (uint32_t)LS_SPERR_MS || lsZaehler == 0) { lsZaehler++; lsLetzte = jetzt; }
+    if (jetzt - lsLetzte >= (uint32_t)LS_SPERR_MS || lsZaehler == 0) { lsZaehler++; lsLetzte = jetzt; lsZeiten[lsZaehler & 7] = jetzt; }
   } else {
     lsDauer = jetzt - lsSeit;
   }
@@ -325,9 +493,12 @@ void lsUpdate() {
   lsFilterTicks = max(1, LS_FILTER_MS * 4);
   uint32_t z = lsZaehler;
   if (z != lsGemeldet) {
-    if (z > lsGemeldet) { letzteKugelT = millis(); stau = false; }   // Murmel unterwegs -> kein Stau
+    if (z > lsGemeldet) {
+      letzteKugelT = millis(); stau = false;                         // Murmel unterwegs -> kein Stau
+      Serial.print("Murmel Lichtschranke, Zaehler "); Serial.println(z);
+      for (uint32_t i = max(lsGemeldet + 1, z > 7 ? z - 7 : 1); i <= z; i++) messLs(lsZeiten[i & 7]);
+    }
     lsGemeldet = z;
-    Serial.print("Murmel Lichtschranke, Zaehler "); Serial.println(z);
   }
   static bool blockGemeldet = false;
   bool b = lsBlockiert();
@@ -453,6 +624,7 @@ bool freigeben(bool manuell) {
   if (stoppOffen) return true;
   if (!manuell && SENSOR_AN && !kugelDa) return false;
   if (!SENSOR_AN) kugelZaehler++;                 // ohne Sensor: Freigaben zaehlen
+  if (SENSOR_AN && kugelDa) messStart();          // gemeldete Murmel faehrt los -> Zeit Weg 1 laeuft
   if (SENSOR_TYP == 1) kugelDa = false;            // Shock: die gemeldete Kugel ist damit weg
   setStopp(true);
   return true;
@@ -479,6 +651,10 @@ void status() {
   Serial.print(lsBlockiert() ? "blockiert" : lsUnterbrochen ? "unterbrochen" : "frei");
   Serial.print(", Pegel="); Serial.print(gpio_read(&lsGpio)); Serial.print(" (frei="); Serial.print(lsRuhe ? 1 : 0);
   Serial.print("), letzte Unterbrechung "); Serial.print(lsDauer); Serial.print(" ms, Stoerspitzen "); Serial.println(lsStoer);
+  Serial.print("Shock unten A8: Wert "); Serial.print(a8Wert); Serial.print("/1023, Flanken "); Serial.println(stoss2Flanken);
+  Serial.print("Zeitmessung: unterwegs "); Serial.print(n1); Serial.print(" + "); Serial.print(n2);
+  Serial.print(", Messungen "); Serial.print(m1N); Serial.print(" / "); Serial.print(m2N);
+  Serial.print(messStoerung.length() ? ", STOERUNG: " : ""); Serial.println(messStoerung);
 }
 
 void tasterRoh() {
@@ -495,8 +671,7 @@ void scanAnalog() {
     Serial.print("A"); Serial.print(i); Serial.print("=");
     Serial.print(analogRead(pins[i])); Serial.print(" ");
   }
-  Serial.print("A8=");  Serial.print(analogRead(A8));
-  Serial.print(" A9="); Serial.print(analogRead(A9));
+  Serial.print("A8=");  Serial.print(a8Wert);    // A8/A9 haengen an ADC3, den der Timer fuer den Shock unten nutzt
   Serial.print(" A10="); Serial.print(analogRead(A10));
   Serial.print(" A11="); Serial.println(analogRead(A11));
   pinMode(TASTER_L, INPUT_PULLUP); pinMode(TASTER_M, INPUT_PULLUP); pinMode(TASTER_R, INPUT_PULLUP);
@@ -640,6 +815,7 @@ bool befehl(char c) {
     case 'j': return setWeihnacht(!weihnacht);
     case 'k': lsEinlernen();        return true;
     case 'z': lsZaehler = 0; lsGemeldet = 0; Serial.println("Murmelzaehler auf 0"); return true;
+    case 'q': messQuittieren();     return true;
   }
   return false;
 }
@@ -665,6 +841,7 @@ void setup() {
   attachInterrupt(digitalPinToInterrupt(SENSOR_PINS[0]), stossIsr, CHANGE);
   pinMode(LAUTSPR_A, OUTPUT); lautsprecherStill();
   lsSetup();
+  a8Setup();
 
   Serial.println("Parcours 1 bereit.");
   Serial.println("a=Aufzug w=Stellweiche h=Weichenhebel s=Stoppstelle l=LEDs");
@@ -689,6 +866,7 @@ void loop() {
   stellUpdate(hebel);
   sensorUpdate();
   lsUpdate();
+  messUpdate();
   musikUpdate();
   stoppUpdate();
   servoUpdate();
