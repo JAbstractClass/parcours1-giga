@@ -95,9 +95,11 @@ float animT = 0; unsigned long animLast = 0;
 const char* MENU_ITEMS[] = {"Claude (Sprachsteuerung)", "Status aller Ein-/Ausgaenge", "Manuell steuern", "Betriebsparameter", "Messwerte & Statistik", "Info & Verbindung"};
 const int N_MENU = 6;
 
-// Der Giga ist bei seiner minuetlichen GitHub-Abfrage ein paar Sekunden still - das ist kein Abbruch.
-// Erst nach 6 s ohne Daten gilt die Verbindung als verloren (der Giga stoppt die Anlage selbst).
-const unsigned long VERLOREN_MS = 6000;
+// Der Giga ist bei seiner minuetlichen GitHub-Abfrage (HTTPS ueber den Hotspot) oft mehrere Sekunden
+// still und baut danach die MQTT-Verbindung neu auf - das ist kein echter Abbruch.
+// Erst nach 15 s ohne Daten gilt die Verbindung als verloren (die Sicherheit regelt der Giga selbst:
+// bleibt das Lebenszeichen des M5 aus, stoppt er die Anlage).
+const unsigned long VERLOREN_MS = 15000;
 bool verbunden() { return S.da && millis() - S.t < VERLOREN_MS; }
 
 // ---------- MQTT ----------
