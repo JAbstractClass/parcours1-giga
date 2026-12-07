@@ -56,6 +56,12 @@ const int N_SENSOR = 1;
 // D15 liefert das Audiosignal als schnelle PWM. Teilt sich der Timer mit einem Motor-Pin, laeuft dessen PWM
 // waehrend der Musik ebenfalls schnell; nach der Musik wird der Takt wieder auf 500 Hz gesetzt.
 const int LAUTSPR_A = 15;      // PWM
+// Schaltbarer Zusatzausgang auf M5 (Giga-Pins 10/11). Wird per Poti auf 5 V geteilt. Default aus.
+const int ZUSATZ_A = 11;
+const int ZUSATZ_B = 10;
+int ZUSATZ_STROM = 0;
+void zusatzStromSetzen() { pinMode(ZUSATZ_B, OUTPUT); pinMode(ZUSATZ_A, OUTPUT);
+  analogWrite(ZUSATZ_B, 0); analogWrite(ZUSATZ_A, ZUSATZ_STROM ? 255 : 0); }
 // Fuer deutlich mehr Lautstaerke: Lautsprecher stattdessen an M6 (Buchsen D12/D13) mit ca. 100 Ohm in Reihe.
 // Dort treibt der Motortreiber ihn mit 9 V. Beide Ausgaenge spielen gleichzeitig.
 const int LAUTSPR_M6 = 13;     // PWM (Timer TIM12)
@@ -569,6 +575,7 @@ void setup() {
   tasterInit(tL);
   tasterInit(tM);
   tasterInit(tR);
+  zusatzStromSetzen();
   for (int i = 0; i < N_SENSOR; i++) pinMode(SENSOR_PINS[i], INPUT_PULLUP);
   attachInterrupt(digitalPinToInterrupt(SENSOR_PINS[0]), stossIsr, CHANGE);
   pinMode(LAUTSPR_A, OUTPUT); lautsprecherStill();
