@@ -174,6 +174,15 @@ def einst_halten():
 
 
 PROXY_PORT = 47910
+LADESEITE = """<!doctype html><meta charset="utf-8"><title>Parcours 1</title>
+<body style="margin:0;height:100vh;display:grid;place-items:center;background:#07080b;color:#8a92a3;font:15px -apple-system,sans-serif">
+<div>Verbinde mit der Anlage ...</div>
+<script>
+(async function warten(){
+  try { const r = await fetch('/status', {cache:'no-store'}); if (r.ok) { location.replace('/'); return; } } catch (e) {}
+  setTimeout(warten, 1000);
+})();
+</script>"""
 
 
 def proxy_lauf():
@@ -209,6 +218,14 @@ def proxy_lauf():
             self.wfile.write(daten)
 
         def do_GET(self):
+            if self.path == "/__start":               # Ladeseite: wartet, bis der Giga antwortet
+                daten = LADESEITE.encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Length", str(len(daten)))
+                self.end_headers()
+                self.wfile.write(daten)
+                return
             self.weiter("GET")
 
         def do_POST(self):
@@ -229,7 +246,7 @@ def main():
     for f in (mqtt_lauf, http_lauf, aufnahme_lauf, einst_halten, proxy_lauf):
         threading.Thread(target=f, daemon=True).start()
     time.sleep(0.3)
-    webview.create_window("Parcours 1", f"http://127.0.0.1:{PROXY_PORT}/", width=1280, height=820, min_size=(420, 600))
+    webview.create_window("Parcours 1", f"http://127.0.0.1:{PROXY_PORT}/__start", width=1280, height=820, min_size=(420, 600))
     webview.start()
     giga_einst("stimme_giga", 1)                  # beim Beenden: Giga sendet wieder selbst
     log("Ende")
