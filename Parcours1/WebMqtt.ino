@@ -49,6 +49,7 @@ void mqttNachricht(int groesse) {
   while (mqtt.available()) text += (char)mqtt.read();
   if (thema == "p1/hb") {
     m5Hb = millis(); m5Rssi = text.toInt();   // Inhalt des Lebenszeichens: WLAN-Staerke des M5
+    m5Ton = text.indexOf(";t") > 0;             // ";t" dahinter: M5 spielt das Lied selbst ab
     if (!m5Aktiv) { m5Aktiv = true; Serial.println("M5Stack verbunden"); einstSenden = true; }
     return;
   }
@@ -79,7 +80,7 @@ void m5Waechter() {
   if (!m5Aktiv || millis() - m5Hb < M5_TIMEOUT_MS) return;
   m5Aktiv = false;
   if (M5_WAECHTER) {
-    allesStopp();
+    motorenStopp();   // Weihnachtsmodus laeuft weiter, die Musik kommt dann von der Anlage
     m5Verloren = true;
     Serial.println("STOERUNG: Verbindung zum M5Stack verloren -> sicherer Zustand (alles aus)");
   } else Serial.println("M5Stack getrennt");

@@ -291,6 +291,8 @@ String statusJson() {
   for (int i = 0; i < N_SENSOR; i++) { if (i) s += " "; s += SENSOR_NAMEN[i]; s += digitalRead(SENSOR_PINS[i]) ? "=1" : "=0"; }
   s += "\"";
   s += ",\"weihnacht\":"; s += (weihnacht || baumAn) ? "true" : "false";   // Baum an zaehlt als Weihnachtsmodus
+  s += ",\"ton\":\"";     s += !weihnacht ? "" : m5Spielt() ? "m5" : "giga"; s += "\"";   // wer die Musik spielt
+  s += ",\"liedb\":";     s += String(liedBytes);
   s += ",\"lied\":";      s += String(liedBytes / AUDIO_RATE);
   s += ",\"grund\":\"";   s += ampelGrund();
   s += "\",\"ota\":\"";     s += otaMeldung;
@@ -386,6 +388,18 @@ void webLoop() {
     String k = param(pfad, "k");
     if (k.length() && einstSetzen(k, param(pfad, "v").toInt())) { einstAnwenden(); einstSpeichern(); einstSenden = true; }
     antwort(c, "application/json", einstJson());
+  } else if (pfad.startsWith("/liedteil")) {
+    // Das M5 holt sich das Lied stueckweise und spielt es selbst ab
+    static uint8_t teil[8192];
+    long n = constrain(param(pfad, "n").toInt(), 1, (long)sizeof(teil));
+    size_t r = liedTeil((uint32_t)max(0L, param(pfad, "ab").toInt()), teil, n);
+    c.println("HTTP/1.1 200 OK");
+    c.println("Content-Type: application/octet-stream");
+    c.println("Cache-Control: no-store");
+    c.print("Content-Length: "); c.println(r);
+    c.println("Connection: close");
+    c.println();
+    for (size_t i = 0; i < r; ) { int w = c.write(teil + i, min((size_t)1024, r - i)); if (w <= 0) break; i += w; }
   } else if (pfad.startsWith("/lied")) {
     // Hochladen in Stuecken: POST /lied?off=0 (neu), dann ?off=<bisher> ; GET /lied?loeschen=1
     bool ok = otaBereit;

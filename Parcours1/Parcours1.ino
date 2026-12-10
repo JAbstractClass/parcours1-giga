@@ -164,6 +164,7 @@ unsigned long laufMs = 0, laufSeit = 0;   // Betriebszeit des Aufzugs seit Neust
 unsigned long dWeb = 0, dMqtt = 0, dRest = 0, dWebA = 0, dMqttA = 0, dRestA = 0, dT = 0;
 unsigned long dPoll = 0, dSend = 0, dConn = 0, dPollA = 0, dSendA = 0, dConnA = 0, dMT = 0; uint32_t verbindungen = 0;
 volatile int m5Rssi = 0;       // WLAN-Staerke des M5 (kommt mit dem Lebenszeichen)
+bool m5Ton = false;            // M5 meldet im Lebenszeichen, dass es das Lied selbst abspielen kann
 bool weicheLinks = true, hebelLinks = true;
 unsigned long stoppZeit = 0;
 bool live = false;              // 'm': Tasterwerte laufend ausgeben
@@ -709,12 +710,16 @@ void servoTest() {
   Serial.println("Servo-Test fertig. Nichts bewegt? Stecker drehen (Signal an ~2) und 9V-Netzteil pruefen.");
 }
 
-// alle Motoren aus (z. B. vor einem Update)
-void allesStopp() {
+// alle Motoren aus (z. B. wenn das M5 wegfaellt); Weihnachtsmodus laeuft weiter
+void motorenStopp() {
   setAufzug(false);
   motor(WEICHE_A, WEICHE_B, 0); weiche.aktiv = false;
   motor(HEBEL_A, HEBEL_B, 0);   hebel.aktiv = false;
   setStopp(false);
+}
+// alles aus (Not-Aus, vor einem Update): auch Musik und Weihnachtsbaum
+void allesStopp() {
+  motorenStopp();
   musikAus();
   setBaum(false);
 }
@@ -728,7 +733,9 @@ const char* LIED_DATEI = "/fs/lied.raw";
 const int AUDIO_RATE = 8000;
 int LAUTSTAERKE = 100;          // 0..100 %
 int VERSTAERKUNG = 5;           // 1..10: hebt leise Stellen an (Kompressor), Spitzen werden weich begrenzt
-bool weihnacht = false;
+bool weihnacht = false;         // Weihnachtsmodus mit Musik an (wer spielt, entscheidet tonUpdate)
+bool gigaTon = false;           // Musik laeuft gerade ueber die Lautsprecher der Anlage
+extern bool m5Aktiv;            // WebMqtt.ino
 uint32_t liedBytes = 0;
 mbed::PwmOut* audioPwm = nullptr;
 mbed::PwmOut* audioPwm2 = nullptr;
@@ -769,11 +776,15 @@ void lautsprecherStill() {
   pinMode(LAUTSPR_M6_GND, OUTPUT); digitalWrite(LAUTSPR_M6_GND, LOW);
 }
 
+void gigaTonStopp() {
+  gigaTon = false;
+  lautsprecherStill();
+  if (liedDatei) { fclose(liedDatei); liedDatei = nullptr; }
+}
 void musikAus() {
   if (weihnacht) Serial.println("Weihnachtsmodus AUS");
   weihnacht = false;
-  lautsprecherStill();
-  if (liedDatei) { fclose(liedDatei); liedDatei = nullptr; }
+  gigaTonStopp();
 }
 bool musikLaeuft() { return weihnacht; }
 
@@ -787,6 +798,21 @@ bool setWeihnacht(bool an) {
   setBaum(an);
   if (!an) { musikAus(); return true; }
   if (!otaBereit || liedBytes == 0) { Serial.println("Weihnachtsmodus: nur Baum, fuer Musik erst ein Lied im Dashboard hochladen"); return true; }
+  weihnacht = true;
+  Serial.println("Weihnachtsmodus AN");
+  tonUpdate();
+  return true;
+}
+
+// Spielt das M5 (verbunden und kann Ton), schweigt die Anlage; sonst spielt die Anlage selbst.
+bool m5Spielt() { return m5Aktiv && m5Ton; }
+void tonUpdate() {
+  bool soll = weihnacht && !m5Spielt();
+  if (soll && !gigaTon) { Serial.println("Musik ueber die Anlage"); if (!gigaTonStart()) musikAus(); }
+  if (!soll && gigaTon) { Serial.println("Musik ueber das M5"); gigaTonStopp(); }
+}
+
+bool gigaTonStart() {
   liedDatei = fopen(LIED_DATEI, "rb");
   if (!liedDatei) return false;
   if (!audioPwm) { audioPwm = new mbed::PwmOut(digitalPinToPinName(LAUTSPR_A)); audioPwm->period_us(32); }
@@ -795,16 +821,29 @@ bool setWeihnacht(bool an) {
   audioPwm->write(0); audioPwm2->write(0);
   kurveBauen();
   aLesen = aSchreiben = 0;
-  weihnacht = true;
+  gigaTon = true;
   musikUpdate();                                   // Puffer vorfuellen
   audioTick.attach(&audioIsr, std::chrono::microseconds(1000000 / AUDIO_RATE));
-  Serial.println("Weihnachtsmodus AN");
   return true;
+}
+
+// Lied-Stueck fuer das M5 (GET /liedteil?ab=..&n=..), mit derselben Kennlinie wie auf der Anlage
+size_t liedTeil(uint32_t ab, uint8_t* puf, size_t n) {
+  if (!otaBereit || ab >= liedBytes) return 0;
+  if (aKurveFuer != VERSTAERKUNG) kurveBauen();
+  FILE* f = fopen(LIED_DATEI, "rb");
+  if (!f) return 0;
+  fseek(f, ab, SEEK_SET);
+  size_t r = fread(puf, 1, n, f);
+  fclose(f);
+  for (size_t i = 0; i < r; i++) puf[i] = aKurve[puf[i]];
+  return r;
 }
 
 // im loop: Puffer aus der Datei nachfuellen, am Ende von vorn
 void musikUpdate() {
-  if (!weihnacht || !liedDatei) return;
+  tonUpdate();
+  if (!gigaTon || !liedDatei) return;
   aLaut = LAUTSTAERKE / 100.0f;
   if (aKurveFuer != VERSTAERKUNG) kurveBauen();
   uint8_t tmp[512];

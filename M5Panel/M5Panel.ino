@@ -39,8 +39,12 @@ struct Zustand {
   int weiche = 1, hebel = 1, rssi = 0, lied = 0, styp = 0;
   uint32_t kugeln = 0, uptime = 0, lauf = 0, flanken = 0, ls = 0, m1 = 0, m2 = 0, st1 = 0, st2 = 0;
   char ampel = 'g', lampe = 'a';
-  String grund, version, pegel, taster, m5, ip;
+  String grund, version, pegel, taster, m5, ip, ton;
 } S;
+// fuer den Musik-Task (Musik.ino): wer spielt, wie lang das Lied ist, wo der Giga steht, wie laut
+volatile bool mSpielen = false;
+volatile uint32_t mLiedB = 0, mGigaIp = 0;
+volatile uint8_t mLaut = 255;
 
 // ---------- Einstellungen (wie im Webinterface) ----------
 struct Param { const char* k; const char* n; int mi, ma, st; char typ; int v, d; bool da; };
@@ -124,7 +128,7 @@ void mqttTask(void*) {
     unsigned long now = millis();
     if (WiFi.status() == WL_CONNECTED) {
       uhrStellen();                                   // Uhrzeit per NTP (fuer HTTPS-Zertifikate)
-      if (now - hbT >= 400) { hbT = now; broker.publish("p1/hb", String(WiFi.RSSI())); }   // Inhalt: eigene WLAN-Staerke
+      if (now - hbT >= 400) { hbT = now; broker.publish("p1/hb", String(WiFi.RSSI()) + ";t"); }   // Inhalt: eigene WLAN-Staerke; ";t" = M5 spielt das Lied selbst
       static unsigned long infoT = 0;
       if (now - infoT >= 5000) { infoT = now; broker.publish("p1/m5info", String("zeit ") + (long)time(nullptr) + " heap " + ESP.getFreeHeap() + " block " + heap_caps_get_largest_free_block(MALLOC_CAP_8BIT) + " min " + ESP.getMinFreeHeap()); }
       static unsigned long tokT = 0;
@@ -154,6 +158,11 @@ void statusLesen(const char* payload) {
   S.grund = (const char*)(j["grund"] | ""); S.version = (const char*)(j["version"] | "");
   S.pegel = (const char*)(j["pegel"] | ""); S.taster = (const char*)(j["taster"] | "");
   S.m5 = (const char*)(j["m5"] | ""); S.ip = (const char*)(j["ip"] | "");
+  S.ton = (const char*)(j["ton"] | "");
+  { IPAddress a; mGigaIp = a.fromString(S.ip) ? (uint32_t)a : 0; }
+  mLiedB = j["liedb"] | 0;
+  for (auto& p : P) if (!strcmp(p.k, "laut") && p.da) mLaut = constrain(p.v, 0, 100) * 255 / 100;
+  mSpielen = S.ton == "m5";
   uhrVomGiga(j["zeit"] | 0);
   if (!S.da) { kugelnMinBasis = S.kugeln; minStart = millis(); }
   S.da = true; S.t = millis();
@@ -333,7 +342,7 @@ void zeichneStatus() {
     zeile2(y, "Weiche 2  M4", S.hebel == 2 ? "S-Kurve" : "Spirale"); y += d;
     zeile2(y, "Stoppstelle  Servo D2", S.stopp ? "offen" : "zu", S.stopp ? C_OK : C_INK); y += d;
     zeile2(y, "Licht  M1", S.leds ? "an" : "aus"); y += d;
-    zeile2(y, "Lautsprecher  P15/M6", S.weihnacht ? "spielt" : "still"); y += d;
+    zeile2(y, "Musik", S.ton == "m5" ? "M5 spielt" : S.ton == "giga" ? "Anlage spielt" : "still"); y += d;
     const char* lf = S.lampe == 'a' ? "Auto" : S.lampe == 'g' ? "Gruen" : S.lampe == 'o' ? "Orange" : S.lampe == 'r' ? "Rot" : S.lampe == 'b' ? "Blau" : S.lampe == 'w' ? "Weiss" : "Aus";
     zeile2(y, "Statuslampe  A0-A2", lf);
   } else if (statSeite == 1) {
@@ -546,6 +555,7 @@ void setup() {
   mtx = xSemaphoreCreateMutex();
   xTaskCreatePinnedToCore(mqttTask, "mqtt", 16384, nullptr, 2, nullptr, 0);
   xTaskCreatePinnedToCore(claudeTask, "claude", 12288, nullptr, 1, nullptr, 0);
+  xTaskCreatePinnedToCore(musikTask, "musik", 6144, nullptr, 1, nullptr, 1);
 }
 
 void loop() {
