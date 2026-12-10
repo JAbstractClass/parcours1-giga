@@ -6,7 +6,8 @@
 // Bedienung per Taster:
 //   T_M (Mitte)  -> Kettenaufzug AN/AUS
 //   T_L (links)  -> Sprechtaste (ohne Funktion, seit das Mikrofon ausgebaut ist; A7 ist jetzt die Lichtschranke)
-//   T_R (rechts) -> Stellweiche mit Weichenhebel umschalten
+//   T_R (rechts) -> alle Stoerungen quittieren (Not-Aus, Kugelstau, M5 verloren, Zeitmessung); Aufzug bleibt aus
+//                   (Weiche 2 / Weichenhebel schaltet man im Dashboard, am M5 oder mit 'h')
 // Stoppstelle: oeffnet automatisch alle STOPP_INTERVALL_MS kurz, solange der Aufzug laeuft.
 //
 // Serieller Monitor (115200 Baud):
@@ -215,6 +216,15 @@ bool gedrueckt(Taster& t) {
 }
 
 // ---------- Funktionen ----------
+// Stoerungen quittieren, ohne etwas zu starten (rechter Taster)
+void messQuittieren();
+void quittieren() {
+  bool war = notAus || m5Verloren || stau || messStoerung.length();
+  notAus = false; m5Verloren = false; stau = false; letzteKugelT = millis();
+  if (messStoerung.length()) messQuittieren();
+  Serial.println(war ? "Stoerungen quittiert" : "Quittieren: keine Stoerung aktiv");
+}
+
 void setAufzug(bool an) {
   if (an && !aufzugAn) laufSeit = millis();
   if (!an && aufzugAn) laufMs += millis() - laufSeit;
@@ -860,7 +870,7 @@ void loop() {
   if (gedrueckt(tM)) { Serial.println("Taster MITTE"); setAufzug(!aufzugAn); }
   sprechtasteUpdate();
   claudeOkSenden();
-  if (gedrueckt(tR)) { Serial.println("Taster RECHTS"); umschalten(hebel); }
+  if (gedrueckt(tR)) { Serial.println("Taster RECHTS"); quittieren(); }
 
   stellUpdate(weiche);
   stellUpdate(hebel);

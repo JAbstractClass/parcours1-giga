@@ -13,7 +13,7 @@ Ob der Build durchging: Tab **Actions** im Repo. Ist er rot, bleibt der Giga auf
 ## Bedienung
 
 - **Weboberfläche:** Laptop/Handy in den Hotspot „iPhone von mir“, dann die IP aus dem seriellen Monitor im Browser öffnen (bisher `http://172.20.10.2`). Mehrere Geräte gleichzeitig gehen.
-- **Taster:** Mitte (A4) = Aufzug an/aus, links (A5) = Sprechtaste (ohne Funktion, Mikrofon ausgebaut), rechts (A3) = Weichenhebel. Beim Einschalten nicht drücken.
+- **Taster:** Mitte (A4) = Aufzug an/aus, links (A5) = Sprechtaste (ohne Funktion, Mikrofon ausgebaut), rechts (A3) = **Störungen quittieren** (Not-Aus, Kugelstau, M5 verloren, Zeitmessung; der Aufzug bleibt dabei aus, Weiche 2 schaltet man im Dashboard, am M5 oder mit `h`). Beim Einschalten nicht drücken.
 - **Serieller Monitor** (115200 Baud, `./monitor.command`): `a` Aufzug, `w` Weiche, `h` Hebel, `s` Stoppstelle, `l` LEDs, `x` alles stoppen, `v` Servo-Test, `s` gibt eine Kugel frei (Stoppstelle kurz auf, dann zu), `?` Status, `t`/`m` Taster, `n` WLANs anzeigen, `g` GitHub-Verbindung testen, `u` Update von GitHub sofort laden, `k` Lichtschranke neu einlernen, `z` Murmelzähler auf 0, `q` Störung der Zeitmessung quittieren.
 
 ## Aktoren einstellen
