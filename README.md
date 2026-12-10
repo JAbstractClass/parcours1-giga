@@ -71,6 +71,7 @@ Beim Bauen wird daraus automatisch `Parcours1/Dashboard.h` erzeugt (`tools/html2
 | Stellweiche Flexschiene | M3 | D6/D7 |
 | Stellweiche mit Weichenhebel | M4 | D8/D9 |
 | Stoppstelle (Servo) | SERVO 1 | D2 |
+| Weihnachtsbaum (Relaismodul, IN) | SERVO 2 (Signal an ~3, VCC, GND) | D3 |
 | Rainbow-LED 1 / 2 | M1 Klemme 16 / 17 → GND | D16 / D17 |
 | Taster links / Mitte / rechts | A5 / A4 / A3 → GND | |
 | Kugelsensor (Shock B23 oder IR-Reflex B04) | VCC → **3,3 V** (nie 5 V), GND → GND, OUT → IN A6 | A6 |
@@ -79,7 +80,7 @@ Beim Bauen wird daraus automatisch `Parcours1/Dashboard.h` erzeugt (`tools/html2
 | Lautsprecher (2 Pins) | leise: Pin 1 → **P15** über **mind. 470 Ω**, Pin 2 → GND · laut: an **M6** über ca. 100 Ω (beide spielen gleichzeitig) | D15 · D12/D13 |
 | Statuslampe RGB-Modul (B09, optional) | R → A0/D18, G → A1/D19, B → A2, „–“ → GND | |
 
-Die Stoppstelle ist kein Motor an einem M-Ausgang, sondern ein Servo am 3-poligen Pfostenstecker SERVO 1 (Signal an ~2, VCC, GND) und wird über die Servo-Bibliothek mit Winkeln gestellt (`STOPP_ZU` / `STOPP_AUF`).
+Die Stoppstelle ist kein Motor an einem M-Ausgang, sondern ein Servo am 3-poligen Pfostenstecker SERVO 1 (Signal an ~2, VCC, GND) und wird über die Servo-Bibliothek mit Winkeln gestellt (`STOPP_ZU` / `STOPP_AUF`). SERVO 2 ist kein Servo mehr, sondern schaltet das Relais für den Weihnachtsbaum: Er geht mit dem Schalter *Weihnachtsmodus* an und aus (auch ohne Lied), Not-Aus schaltet ihn ab. Zieht das Relais verkehrt herum an, in `Parcours1.ino` `BAUM_AKTIV_LOW` auf `true` setzen.
 
 ## Statusanzeige
 

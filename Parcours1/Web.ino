@@ -290,7 +290,7 @@ String statusJson() {
   s += ",\"pegel\":\"";
   for (int i = 0; i < N_SENSOR; i++) { if (i) s += " "; s += SENSOR_NAMEN[i]; s += digitalRead(SENSOR_PINS[i]) ? "=1" : "=0"; }
   s += "\"";
-  s += ",\"weihnacht\":"; s += weihnacht ? "true" : "false";
+  s += ",\"weihnacht\":"; s += (weihnacht || baumAn) ? "true" : "false";   // Baum an zaehlt als Weihnachtsmodus
   s += ",\"lied\":";      s += String(liedBytes / AUDIO_RATE);
   s += ",\"grund\":\"";   s += ampelGrund();
   s += "\",\"ota\":\"";     s += otaMeldung;

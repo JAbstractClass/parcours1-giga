@@ -43,7 +43,16 @@ const int HEBEL_B     = 9;   // M4
 const int LED_1       = 16;  // M1 Klemme 16 -> LED -> GND
 const int LED_2       = 17;  // M1 Klemme 17 -> LED -> GND
 const int SERVO_STOPP = 2;   // SERVO 1 (3-polig: Signal an ~2, VCC, GND)
-const int SERVO_STOPP2 = 3;  // SERVO 2: bekommt dasselbe Signal, falls der Servo dort steckt
+// Weihnachtsbaum: Relaismodul am Pfostenstecker SERVO 2 (Signal an ~3 -> IN, VCC, GND).
+// Geht mit dem Weihnachtsmodus an und aus (auch ohne hochgeladenes Lied).
+const int BAUM_RELAIS = 3;
+const bool BAUM_AKTIV_LOW = false;   // true, falls das Relais bei LOW anzieht (Baum dann genau verkehrt herum)
+bool baumAn = false;
+void setBaum(bool an) {
+  baumAn = an;
+  digitalWrite(BAUM_RELAIS, an != BAUM_AKTIV_LOW ? HIGH : LOW);
+  Serial.println(an ? "Weihnachtsbaum AN" : "Weihnachtsbaum AUS");
+}
 // Optional: RGB-LED-Modul (Sensorkit B09) als Statuslampe oben am Turm, "-" an GND.
 // Beide Anschlussmoeglichkeiten werden gleichzeitig angesteuert:
 //   R -> IN A0 oder D18,  G -> IN A1 oder D19,  B -> IN A2
@@ -127,10 +136,10 @@ int SENSOR_EMPF        = 10;    // Shock: Empfindlichkeit 1..10. 10 = schon ein 
 const unsigned long ENTPRELL_MS = 40;
 
 // ---------- Zustand ----------
-Servo stopp, stopp2;
+Servo stopp;
 int servoIst = -1, servoSoll = 60;     // aktueller und Ziel-Winkel
 unsigned long servoSchritt = 0;
-void servoSchreiben(int w) { servoIst = w; stopp.write(w); stopp2.write(w); }
+void servoSchreiben(int w) { servoIst = w; stopp.write(w); }
 // Ziel setzen; mit STOPP_TEMPO > 0 faehrt servoUpdate() langsam hin
 void servoWinkel(int w) {
   servoSoll = constrain(w, 0, 180);
@@ -691,7 +700,7 @@ void scanAnalog() {
 
 // Servo-Test ('v'): langsam ganz auf und zu fahren, damit man sieht, ob er ueberhaupt reagiert
 void servoTest() {
-  Serial.println("Servo-Test an D2 und D3: 0 -> 180 -> Ruhestellung");
+  Serial.println("Servo-Test an D2: 0 -> 180 -> Ruhestellung");
   for (int w = 0; w <= 180; w += 5) { servoSchreiben(w); delay(25); }
   delay(400);
   for (int w = 180; w >= 0; w -= 5) { servoSchreiben(w); delay(25); }
@@ -707,6 +716,7 @@ void allesStopp() {
   motor(HEBEL_A, HEBEL_B, 0);   hebel.aktiv = false;
   setStopp(false);
   musikAus();
+  setBaum(false);
 }
 
 // ---------- Lautsprecher / Weihnachtsmodus ----------
@@ -774,8 +784,9 @@ void liedPruefen() {
 }
 
 bool setWeihnacht(bool an) {
+  setBaum(an);
   if (!an) { musikAus(); return true; }
-  if (!otaBereit || liedBytes == 0) { Serial.println("Weihnachtsmodus: erst ein Lied im Dashboard hochladen"); return false; }
+  if (!otaBereit || liedBytes == 0) { Serial.println("Weihnachtsmodus: nur Baum, fuer Musik erst ein Lied im Dashboard hochladen"); return true; }
   liedDatei = fopen(LIED_DATEI, "rb");
   if (!liedDatei) return false;
   if (!audioPwm) { audioPwm = new mbed::PwmOut(digitalPinToPinName(LAUTSPR_A)); audioPwm->period_us(32); }
@@ -822,7 +833,7 @@ bool befehl(char c) {
     case 'p': scanAnalog();         return true;
     case 'm': live = !live;         return true;
     case 'v': servoTest();          return true;
-    case 'j': return setWeihnacht(!weihnacht);
+    case 'j': return setWeihnacht(!(weihnacht || baumAn));
     case 'k': lsEinlernen();        return true;
     case 'z': lsZaehler = 0; lsGemeldet = 0; Serial.println("Murmelzaehler auf 0"); return true;
     case 'q': messQuittieren();     return true;
@@ -838,7 +849,8 @@ void setup() {
   motor(WEICHE_A, WEICHE_B, 0);
   motor(HEBEL_A, HEBEL_B, 0);
   stopp.attach(SERVO_STOPP);
-  stopp2.attach(SERVO_STOPP2);
+  pinMode(BAUM_RELAIS, OUTPUT);
+  setBaum(false);
   servoWinkel(STOPP_ZU);
   setLeds(true);
 
