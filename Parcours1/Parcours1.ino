@@ -224,6 +224,14 @@ void umschalten(Stellmotor& m) {
   Serial.println(m.stellung1 ? ": Stellung 1" : ": Stellung 2");
 }
 
+// gezielt in eine Stellung fahren - auch wenn sie dort angeblich schon steht.
+// So stimmen Anzeige und Weiche danach sicher ueberein (z. B. nach einem abgebrochenen Stellpuls).
+void stellen(Stellmotor& m, bool stellung1) {
+  if (m.aktiv) return;                 // laeuft noch
+  m.stellung1 = !stellung1;            // umschalten() dreht das um und faehrt zur Zielstellung
+  umschalten(m);
+}
+
 void stellUpdate(Stellmotor& m) {
   if (m.aktiv && millis() - m.start >= (unsigned long)*m.pulsMs) {
     motor(m.pinA, m.pinB, 0);

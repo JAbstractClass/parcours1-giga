@@ -346,6 +346,10 @@ def claude_lauf(job):
                 akt.append(a)
             elif a == "quittieren":
                 a = "set_quittieren=1"             # der Giga kennt das ueber p1/set, das M5 braucht kein Update
+            elif a.startswith("weiche"):
+                # gezielt stellen statt umschalten: faehrt immer, auch wenn die Anzeige schon passt
+                a = {"weiche1_looping": "set_weiche1=1", "weiche1_vorbei": "set_weiche1=2",
+                     "weiche2_spirale": "set_weiche2=1", "weiche2_skurve": "set_weiche2=2"}[a]
             akt.append(a)
         elif not m:
             rest.append(z)
