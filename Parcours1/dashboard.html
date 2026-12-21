@@ -261,7 +261,7 @@ body.xmas #stage{background:radial-gradient(90% 70% at 50% 40%,#18233a,var(--bg)
 #cll .a{align-self:flex-start;background:var(--card3);border-bottom-left-radius:5px}
 #cll .a.err{background:rgba(255,59,48,.25)}
 #cll .s{font:11px/1.5 var(--mono);color:var(--muted);border-left:2px solid rgba(217,119,87,.5);padding-left:9px;overflow-wrap:anywhere}
-#cll .c{font-size:12px;color:#d97757}
+#cll .c{font-size:12px;color:#d97757}#cll .c.ok{color:#8ff0d6;font-weight:700}#cll .c.err{color:#ff8a80;font-weight:700}
 #cll .leer{color:var(--faint);text-align:center;padding:20px 0}
 @media (min-width:980px){#cl{bottom:24px;right:24px}#clw{bottom:90px;right:24px}}
 
@@ -958,6 +958,9 @@ const SRV='https://minime.love66.app/p1',$=id=>document.getElementById(id);
 const btn=$('cl'),win=$('clw'),list=$('cll'),st=$('clst');
 const JOBS={},ORD=[];let cur='',offen=false,zeigBis=0;
 const TXT={hoert:'hört zu …',denkt:'denkt nach …',fertig:'fertig',fehler:'Fehler'};
+const UE={laeuft:['','Wird übernommen …'],ok:[' ok','✓ Übernommen'],fehler:[' err','✗ Nicht übernommen'],verworfen:['','Verworfen']};
+let warte='';   /* Version, auf die nach dem Übernehmen gewartet wird */
+setInterval(()=>{if(warte&&P1.S&&P1.S.version===warte){warte='';P1.slam('Neue Version läuft','Deine Änderung ist jetzt auf dem Giga','ok',4500);}},1000);
 const lauf=j=>!!j&&(j.status==='hoert'||j.status==='denkt');
 const el=(c,t)=>{const d=document.createElement('div');d.className=c;d.textContent=t;return d;};
 function malen(){
@@ -969,7 +972,8 @@ function malen(){
     for(const s of j.schritte)list.append(el('s',s));
     if(j.antwort)list.append(el('a'+(j.status==='fehler'?' err':''),j.antwort));
     else if(lauf(j))list.append(el('s',TXT[j.status]));
-    if(j.aenderung)list.append(el('c','Änderung: '+j.aenderung+' · am Panel C = übernehmen, A = verwerfen'));}
+    if(j.aenderung)list.append(el('c','Änderung: '+j.aenderung+' · am Panel C = übernehmen, A = verwerfen'));
+    const u=UE[j.uebernahme];if(u)list.append(el('c'+u[0],u[1]+(j.uetext?' · '+j.uetext:'')));}
   if(unten)list.scrollTop=list.scrollHeight;
 }
 function anzeigen(){
@@ -983,6 +987,11 @@ async function holen(id){
   try{const r=await fetch(SRV+'/job/'+id+'?ab='+j.schritte.length,{cache:'no-store'});if(!r.ok)return;const d=await r.json();
     const war=lauf(j);
     j.status=d.status;j.frage=d.frage;j.schritte.push(...d.schritte);j.antwort=d.antwort;j.aenderung=d.aenderung;
+    const vor=j.uebernahme;j.uebernahme=d.uebernahme||'';j.uetext=d.uetext||'';
+    if(vor!==undefined&&vor!==j.uebernahme){zeigBis=Date.now()+120000;
+      if(j.uebernahme==='ok'){warte=d.commit||'';P1.slam('Übernommen',j.uetext,'ok',4500);}
+      else if(j.uebernahme==='fehler')P1.slam('Nicht übernommen',j.uetext,'',4500);
+      else if(j.uebernahme==='verworfen')P1.slam('Verworfen','Die Änderung wurde gelöscht','ok',2200);}
     if(war&&!lauf(j)){zeigBis=Date.now()+120000;if(!offen)btn.classList.add('neu');}
     malen();}catch(x){}
 }
@@ -992,7 +1001,7 @@ async function poll(){
       JOBS[d.id]={status:d.status,frage:'',schritte:[],antwort:'',aenderung:''};ORD.push(d.id);
       while(ORD.length>10)delete JOBS[ORD.shift()];
       cur=d.id;if(!lauf(d))zeigBis=Date.now()+(120-d.alter)*1000;}}}catch(x){}
-  if(cur&&JOBS[cur]&&(lauf(JOBS[cur])||!JOBS[cur].antwort))await holen(cur);
+  if(cur&&JOBS[cur]&&(lauf(JOBS[cur])||!JOBS[cur].antwort||JOBS[cur].aenderung||JOBS[cur].uebernahme==='laeuft'))await holen(cur);
   anzeigen();
   setTimeout(poll,lauf(JOBS[cur])||offen?1000:2500);
 }

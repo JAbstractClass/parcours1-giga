@@ -51,6 +51,8 @@ Im Dashboard oben rechts **Einstellen**: Geschwindigkeit des Aufzugs, Kraft und 
 3. Der Server macht Sprache zu Text (Whisper über `jl-minime`), startet Claude Code in einer Kopie dieses Repos auf einem eigenen Branch `stimme/<id>` und liest die Antwort per edge-tts vor (Lautsprecher des M5).
 4. Hat Claude etwas geändert: am M5 **C = übernehmen** (Branch → `main` → GitHub baut → der Giga holt sich die Firmware), **A = verwerfen**. B wiederholt die Antwort bzw. schaltet den Ton aus.
 
+**Aufnahme und Übernehmen:** Taste halten und bis zu knapp 60 s sprechen; kommt eine Aufnahme nicht an, meldet das der Mac. Nach „Übernehmen“ zeigen M5 und Dashboard „Übernommen“ (oder den Fehler), und noch einmal, sobald die neue Version auf dem Giga läuft.
+
 Server-Code: `server/jl-parcours/` (läuft als `jlclaude`, Konfiguration `/etc/jl-parcours.env` mit `P1_TOKEN`, `MINIME_TOKEN`, `CLAUDE_ACCOUNT`). Der Token steht für das M5 in `M5Panel/secrets.h` (nicht im Repo). Claude kann auf dem Server nicht kompilieren; schlägt der Build bei GitHub fehl, bleibt der Giga auf der alten Version. Mikrofon-Verstärkung: Einstellung `mic_gain`.
 
 ## 3D-Modell im Dashboard

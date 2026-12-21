@@ -12,6 +12,7 @@ import json
 import os
 import re
 import socket
+import subprocess
 import threading
 import time
 import urllib.error
@@ -133,21 +134,40 @@ def http_lauf():
 
 
 # ---------- Aufnahme ----------
+def melden(text):
+    """Kurze Mitteilung oben rechts am Mac."""
+    log("Meldung:", text)
+    try:
+        subprocess.Popen(["osascript", "-e", 'on run a', "-e", 'display notification (item 1 of a) with title "Parcours 1" sound name "Basso"',
+                          "-e", "end run", text])
+    except OSError as e:
+        log("Mitteilung", e)
+
+
 def senden(pcm, status):
     req = urllib.request.Request(STIMME_URL, data=pcm, method="POST", headers={
         "X-P1-Token": TOKEN, "X-P1-Format": "s16le-16000", "X-P1-Status": status[:3000],
         "Content-Type": "application/octet-stream"})
-    try:
-        with urllib.request.urlopen(req, timeout=60) as r:
-            log("gesendet", len(pcm) // 2 / RATE, "s ->", r.read().decode()[:80])
-    except OSError as e:
-        log("senden fehlgeschlagen", e)
+    for versuch in range(3):
+        try:
+            with urllib.request.urlopen(req, timeout=60) as r:
+                log("gesendet", len(pcm) // 2 / RATE, "s ->", r.read().decode()[:80])
+            return
+        except urllib.error.HTTPError as e:
+            log("senden fehlgeschlagen", e)
+            if e.code < 500:
+                break
+        except OSError as e:
+            log("senden fehlgeschlagen", e)
+        time.sleep(1.5)
+    melden("Deine Aufnahme kam nicht bei Claude an. Bitte nochmal sprechen.")
 
 
 VORLAUF_S = 1.0        # so viel vor der Tastenmeldung mitnehmen (die Meldung kommt verzoegert)
 LOSLASSEN_S = 0.6      # erst wenn die Taste so lange sicher als losgelassen gemeldet wird, ist Schluss
 NACHLAUF_S = 0.5       # danach noch aufnehmen, damit das Satzende nicht fehlt
-MAX_S = 30
+MAX_S = 58             # Server und Spracherkennung nehmen gut 60 s
+MIN_S = 0.35           # kuerzer gedrueckt: Tastenprellen, nicht senden
 
 
 def aufnahme_lauf():
@@ -192,15 +212,24 @@ def aufnahme_lauf():
                 los_seit = los_seit or time.time()
             elif frisch and sprechen:
                 los_seit = None                   # kurzer Aussetzer: weiter aufnehmen
-            if (los_seit and time.time() - los_seit >= LOSLASSEN_S) or time.time() - start > MAX_S:
-                time.sleep(NACHLAUF_S)
+            voll = time.time() - start > MAX_S
+            # LOSLASSEN_S + NACHLAUF_S lang weiter auf die Taste schauen: kommt sie wieder, laeuft DIESELBE
+            # Aufnahme weiter (sonst zerfaellt ein langer Satz in zwei Aufnahmen)
+            if (los_seit and time.time() - los_seit >= LOSLASSEN_S + NACHLAUF_S) or voll:
+                gedrueckt_s = (los_seit or time.time()) - start
                 with alock:
                     auf["an"] = False; teile = auf["teile"]; auf["teile"] = []
                 pcm = np.concatenate(teile).astype("<i2").tobytes() if teile else b""
                 log("Aufnahme aus", round(len(pcm) / 2 / RATE, 1), "s")
-                if len(pcm) >= RATE:
+                if gedrueckt_s < MIN_S:
+                    log("nur", round(gedrueckt_s, 2), "s gedrueckt - nicht gesendet")
+                elif len(pcm) >= RATE:
                     threading.Thread(target=senden, args=(pcm, status), daemon=True).start()
                 los_seit = None
+                if voll:
+                    melden("Eine Minute ist voll. Das bisher Gesagte geht jetzt an Claude.")
+                    while zustand["sprechen"]:
+                        time.sleep(0.05)          # erst nach dem Loslassen wieder aufnehmen
         time.sleep(0.05)
 
 

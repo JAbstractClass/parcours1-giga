@@ -61,7 +61,7 @@ DEPLOY_KEY = os.path.join(BASE, ".ssh/parcours1_deploy")
 LIVE = os.path.join(BASE, "parcours1-live")
 VOICE = os.environ.get("P1_VOICE", "de-DE-ConradNeural")
 MINUTEN = int(os.environ.get("P1_MINUTEN", "8"))
-MAX_AUDIO = 20 * 16000 * 2      # 20 s bei 16 kHz / 16 Bit
+MAX_AUDIO = 62 * 16000 * 2      # 62 s bei 16 kHz / 16 Bit (jl-minime nimmt hoechstens 2 MB = 65 s)
 
 if len(TOKEN) < 24:
     raise SystemExit("P1_TOKEN fehlt in /etc/jl-parcours.env")
@@ -203,7 +203,12 @@ def schritt_text(block):
     return name
 
 
-verlauf = []                          # letzte Fragen/Antworten fuer Rueckfragen ("und jetzt schneller")
+VERLAUF_DATEI = os.path.join(BASE, "p1_verlauf.json")
+try:                                  # letzte Fragen/Antworten fuer Rueckfragen, ueberlebt einen Neustart
+    with open(VERLAUF_DATEI, encoding="utf-8") as _f:
+        verlauf = [tuple(v) for v in json.load(_f)][-4:]
+except (OSError, ValueError, TypeError):
+    verlauf = []
 letzter_job_mit_aenderung = None
 AKTIONEN = re.compile(r"^(aufzug_an|aufzug_aus|freigeben|weiche1_looping|weiche1_vorbei|weiche2_spirale|weiche2_skurve|"
                       r"licht_an|licht_aus|servo_test|weihnacht_an|weihnacht_aus|notaus|quittieren|warte_\d{1,3}|set_[a-z0-9_]{2,20}=-?\d{1,6})$")
@@ -214,7 +219,7 @@ NEIN = re.compile(r"^\W*(nein|nee|ne|verwerfen|verwirf|lass es|abbrechen|vergiss
 def neuer_job(frage=None, audio=None, zustand=""):
     jid = secrets.token_hex(6)
     job = {"id": jid, "status": "hoert" if audio is not None else "denkt", "frage": frage or "", "schritte": [],
-           "antwort": "", "aenderung": "", "aktionen": [], "fehler": "", "branch": "", "tts": None,
+           "antwort": "", "aenderung": "", "uebernahme": "", "uetext": "", "commit": "", "aktionen": [], "fehler": "", "branch": "", "tts": None,
            "tts_ev": threading.Event(), "t": time.time(), "zustand": zustand}
     with jobs_lock:
         for k in [k for k, v in jobs.items() if time.time() - v["t"] > 3600]:
@@ -241,10 +246,13 @@ def arbeiten(job, audio):
         offen = letzter_job_mit_aenderung if letzter_job_mit_aenderung and letzter_job_mit_aenderung["branch"] else None
         if offen and JA.match(job["frage"]):
             r = uebernehmen(offen)
+            for k in ("uebernahme", "uetext", "commit"):
+                job[k] = offen[k]
             job["antwort"] = "Alles klar, ist übernommen. GitHub baut jetzt, und der Giga holt sich die neue Firmware in ein bis zwei Minuten." if r.get("ok") else r.get("fehler", "Das ging nicht.")
             schritt(job, "Aenderung von vorhin uebernommen" if r.get("ok") else "Uebernehmen ging nicht")
         elif offen and NEIN.match(job["frage"]):
             verwerfen(offen)
+            job["uebernahme"] = "verworfen"
             job["antwort"] = "Okay, ich habe die Änderung verworfen."
             schritt(job, "Aenderung von vorhin verworfen")
         else:
@@ -254,6 +262,11 @@ def arbeiten(job, audio):
                 letzter_job_mit_aenderung = job
         verlauf.append((job["frage"], fuer_sprache(job["antwort"])[:300]))
         del verlauf[:-4]
+        try:
+            with open(VERLAUF_DATEI, "w", encoding="utf-8") as f:
+                json.dump(verlauf, f, ensure_ascii=False)
+        except OSError as e:
+            print(f"Verlauf nicht gespeichert: {e}", flush=True)
         job["status"] = "fertig"
     except Exception as e:  # noqa: BLE001 - jede Stoerung wird angezeigt und vorgelesen
         job["fehler"] = str(e)[:300]
@@ -353,20 +366,51 @@ def claude_lauf(job):
             schritt(job, "Aenderung bereit: " + job["aenderung"])
 
 
-def uebernehmen(job):
+def uebernehmen(job, sprechen=False):
+    """Aenderung nach main bringen. Das Ergebnis steht danach in job["uebernahme"] (laeuft/ok/fehler), damit
+    M5 und Dashboard es anzeigen koennen. sprechen=True: Bestaetigung auch zum Vorlesen bereitlegen."""
+    if job["uebernahme"] == "ok":
+        return {"ok": True}               # doppelt gedrueckt
+    job["uebernahme"], job["uetext"] = "laeuft", ""
+    try:
+        r = _uebernehmen(job)
+    except Exception as e:  # noqa: BLE001 - z. B. GitHub nicht erreichbar
+        print(f"uebernehmen: {e}", flush=True)
+        r = {"fehler": "Technischer Fehler beim Speichern. Bitte versuch es nochmal."}
+    job["uetext"] = r.get("text") or r.get("fehler", "")
+    if sprechen:
+        job["tts_ev"].clear()
+        threading.Thread(target=bestaetigung_sprechen, args=(job, bool(r.get("ok"))), daemon=True).start()
+    job["uebernahme"] = "ok" if r.get("ok") else "fehler"
+    print(f"job {job['id']} uebernehmen: {job['uebernahme']} {job['commit']} {job['uetext']}", flush=True)
+    return r
+
+
+def bestaetigung_sprechen(job, ok):
+    try:
+        job["tts"] = tts(("Übernommen. " if ok else "Das Übernehmen hat nicht geklappt. ") + job["uetext"])
+    except Exception as e:  # noqa: BLE001
+        print(f"tts: {e}", flush=True)
+        job["tts"] = b""
+    job["tts_ev"].set()
+
+
+def _uebernehmen(job):
     if not job["branch"]:
-        return {"fehler": "keine Aenderung"}
+        return {"fehler": "Es gibt keine offene Änderung."}
     with git_lock:
         git("fetch", "origin")
+        firmware = bool(git("diff", "--name-only", "origin/main", f"origin/{job['branch']}", "--", "Parcours1"))
+        job["commit"] = git("rev-parse", f"origin/{job['branch']}")[:7] if firmware else ""
         try:
             git("push", "origin", f"origin/{job['branch']}:refs/heads/main")      # nur vorspulen, nie ueberschreiben
         except RuntimeError:
-            return {"fehler": "main hat sich inzwischen geaendert - bitte den Befehl neu sprechen"}
+            return {"fehler": "Der Code hat sich inzwischen geändert. Bitte sprich den Befehl nochmal."}
         git("push", "-q", "origin", f":refs/heads/{job['branch']}", check=False)
     job["branch"] = ""
     schritt(job, "Uebernommen: GitHub baut, der Giga holt sich die neue Firmware")
     selbst_aktualisieren(job)
-    return {"ok": True}
+    return {"ok": True, "text": "Der Giga holt sich die neue Version in ein paar Minuten." if firmware else "Die Änderung ist gespeichert."}
 
 
 def selbst_aktualisieren(job):
@@ -384,7 +428,18 @@ def selbst_aktualisieren(job):
     if "server/jl-parcours/" in diff:
         schritt(job, "Server-Code geaendert: Sprachserver startet neu")
         print("Server-Code geaendert -> Neustart", flush=True)
-        threading.Timer(4, lambda: os._exit(0)).start()   # erst antworten, dann neu starten
+        threading.Thread(target=neustart_wenn_ruhig, daemon=True).start()
+
+
+def neustart_wenn_ruhig():
+    """Erst neu starten, wenn M5 und Dashboard die Bestaetigung abgeholt haben und kein Auftrag laeuft."""
+    time.sleep(45)
+    while True:
+        with jobs_lock:
+            ruhig = all(j["status"] in ("fertig", "fehler") and j["tts_ev"].is_set() for j in jobs.values())
+        if ruhig:
+            os._exit(0)
+        time.sleep(2)
 
 
 def verwerfen(job):
@@ -392,6 +447,7 @@ def verwerfen(job):
         with git_lock:
             git("push", "-q", "origin", f":refs/heads/{job['branch']}", check=False)
         job["branch"] = ""
+        job["uebernahme"] = "verworfen"
         schritt(job, "Verworfen")
     return {"ok": True}
 
@@ -402,7 +458,7 @@ class Handler(BaseHTTPRequestHandler):
     server_version = "jl-parcours"
 
     def log_message(self, fmt, *args):
-        if "/job/" not in (args[0] if args else ""):
+        if "/job/" not in str(args[0] if args else ""):
             print(f"{self.address_string()} {fmt % args}", flush=True)
 
     def send_json(self, code, obj):
@@ -434,7 +490,13 @@ class Handler(BaseHTTPRequestHandler):
                     return None
             return bytes(out)
         n = int(self.headers.get("Content-Length") or 0)
-        return self.rfile.read(n) if 0 < n <= limit else None
+        if n > limit:                         # trotzdem abholen, sonst sieht der Absender nur "Bad Gateway"
+            self.close_connection = True
+            rest = min(n, 4 * limit)
+            while rest > 0 and (b := self.rfile.read(min(65536, rest))):
+                rest -= len(b)
+            return None
+        return self.rfile.read(n) if n > 0 else None
 
     def job(self, jid):
         with jobs_lock:
@@ -452,7 +514,8 @@ class Handler(BaseHTTPRequestHandler):
             ab = int(m.group(2) or 0)
             return self.send_json(200, {"status": j["status"], "frage": j["frage"], "schritte": j["schritte"][ab:],
                                         "n": len(j["schritte"]), "antwort": fuer_sprache(j["antwort"]) if j["status"] in ("fertig", "fehler") else "",
-                                        "aenderung": j["aenderung"] if j["branch"] else "", "fehler": j["fehler"],
+                                        "aenderung": j["aenderung"] if j["branch"] else "",
+                                        "uebernahme": j["uebernahme"], "uetext": j["uetext"], "commit": j["commit"], "fehler": j["fehler"],
                                         "aktionen": j["aktionen"] if j["status"] in ("fertig", "fehler") else [],
                                         "tts": j["tts_ev"].is_set()})
         m = re.fullmatch(r"/tts/([a-f0-9]{12})", self.path)
@@ -497,7 +560,7 @@ class Handler(BaseHTTPRequestHandler):
         m = re.fullmatch(r"/job/([a-f0-9]{12})/(ja|nein)", self.path)
         if m and (j := self.job(m.group(1))):
             self.body(1024)
-            return self.send_json(200, uebernehmen(j) if m.group(2) == "ja" else verwerfen(j))
+            return self.send_json(200, uebernehmen(j, sprechen=True) if m.group(2) == "ja" else verwerfen(j))
         self.send_json(404, {"fehler": "nicht gefunden"})
 
 

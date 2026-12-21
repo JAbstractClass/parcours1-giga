@@ -28,6 +28,7 @@ volatile char kAktion = 0;                       // 'j' uebernehmen, 'n' verwerf
 volatile bool kZeigen = false;                   // Hauptschleife soll auf die Claude-Seite wechseln
 volatile bool kTonStopp = false;
 unsigned long kSeit = 0;
+bool kGut = false;                               // Aenderung uebernommen: gruener Balken
 
 String p1Host() { String u = P1_URL; u.replace("https://", ""); return u.substring(0, u.indexOf('/')); }
 String p1Pfad() { String u = P1_URL; u.replace("https://", ""); return u.substring(u.indexOf('/')); }
@@ -53,7 +54,7 @@ void upWache() {}
 String kGesehen;                                  // zuletzt angezeigter Auftrag
 void neuerAuftrag(const String& id) {
   xSemaphoreTake(mtx, portMAX_DELAY); kSchritte.clear(); xSemaphoreGive(mtx);
-  kFrage = ""; kAntwort = ""; kAenderung = ""; kMeldung = "";
+  kFrage = ""; kAntwort = ""; kAenderung = ""; kMeldung = ""; kGut = false;
   kJob = id; kN = 0; kz = K_DENKT; kSeit = millis(); kZeigen = true; kTonStopp = true;
 }
 
@@ -134,7 +135,7 @@ void aktionenTask(void* p) {
 
 void claudeTask(void*) {
   bool erstesMal = true;
-  unsigned long suchT = 0, nachT = 0;
+  unsigned long suchT = 0, nachT = 0, nachBis = 0;
   for (;;) {
     // neuen Auftrag beim Server entdecken (alle 1 s, solange gerade keiner laeuft)
     if (kz != K_DENKT && kz != K_SPRICHT && WiFi.status() == WL_CONNECTED && millis() - suchT >= 1000) {
@@ -150,15 +151,27 @@ void claudeTask(void*) {
     }
     // nach Ja/Nein den Auftrag einmal neu lesen (Aenderung weg, Schritt "Uebernommen")
     if (nachT && millis() > nachT && kJob.length()) {
-      nachT = 0;
+      nachT = millis() + 1000;
       JsonDocument j;
       String r = p1Anfrage("GET", "/job/" + kJob + "?ab=" + kN);
       if (r.length() && !deserializeJson(j, r)) {
         for (JsonVariant s : j["schritte"].as<JsonArray>()) kSchritt((const char*)s);
         kN = j["n"] | kN;
-        kAenderung = (const char*)(j["aenderung"] | "");
-        kMeldung = kAenderung.length() ? "Hat nicht geklappt - nochmal versuchen" : "";
+        String u = (const char*)(j["uebernahme"] | "");
+        if (u == "ok") {
+          nachT = 0; kAenderung = ""; kGut = true;
+          kMeldung = "UEBERNOMMEN!"; kAntwort = (const char*)(j["uetext"] | "");
+          xSemaphoreTake(mtx, portMAX_DELAY); kWarteVersion = (const char*)(j["commit"] | ""); xSemaphoreGive(mtx);
+          M5.Speaker.tone(1047, 110); delay(130); M5.Speaker.tone(1319, 110); delay(130); M5.Speaker.tone(1568, 220); delay(260);
+          vorlesen();
+        } else if (u == "fehler") {
+          nachT = 0; kAenderung = (const char*)(j["aenderung"] | "");
+          kMeldung = "NICHT uebernommen"; kAntwort = (const char*)(j["uetext"] | ""); kz = K_FEHLER;
+          M5.Speaker.tone(330, 350); delay(380);
+          vorlesen(); kz = K_FEHLER;
+        } else if (u == "verworfen") { nachT = 0; kAenderung = ""; kMeldung = "Verworfen"; M5.Speaker.tone(660, 120); }
       }
+      if (nachT && millis() > nachBis) { nachT = 0; kMeldung = "Keine Antwort - bitte nochmal druecken"; kz = K_FEHLER; M5.Speaker.tone(330, 350); }
     }
     if (kz == K_DENKT && kJob.length()) {
       int code = 0;
@@ -193,7 +206,9 @@ void claudeTask(void*) {
       // Uebernehmen/Verwerfen braucht den Server-Zugang per HTTPS -> macht der Giga; danach neu lesen
       senden("p1/claude/ok", kJob + (a == 'j' ? ":ja" : ":nein"));
       kMeldung = a == 'j' ? "Wird uebernommen ..." : "Wird verworfen ...";
-      nachT = millis() + 5000;
+      kGut = false; kz = K_FERTIG;
+      M5.Speaker.tone(880, 80);                    // Tastendruck ist angekommen
+      nachT = millis() + 1500; nachBis = millis() + 45000;
     }
     vTaskDelay(pdMS_TO_TICKS(100));
   }
@@ -262,7 +277,10 @@ void zeichneClaude() {
   // Antwort / Aenderung / Meldung unten
   if (ende) {
     int yy = 152;
-    if (kAenderung.length()) {
+    if (kGut) {
+      cv.fillRoundRect(4, yy, 312, 26, 6, C_OK); cv.setTextColor(C_BG); cv.setFont(F16);
+      cv.drawString(kMeldung, 10, yy + 4); yy += 30;
+    } else if (kAenderung.length() && !kMeldung.length()) {
       cv.fillRoundRect(4, yy, 312, 22, 6, C_CLAUDE); cv.setTextColor(C_BG); cv.setFont(F12);
       cv.drawString("Aenderung: " + kAenderung, 10, yy + 5); yy += 26;
     } else if (kMeldung.length()) {

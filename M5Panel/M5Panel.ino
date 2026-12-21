@@ -93,6 +93,7 @@ enum Seite { P_HOME, P_MENU, P_STATUS, P_STEUER, P_PARAM, P_EDIT, P_STATS, P_INF
 Seite seite = P_HOME;
 int sel = 0, scroll = 0, statSeite = 0, editWert = 0, menuSel = 0;
 unsigned long rueckmeldung = 0; String rueckText;
+String kWarteVersion;                            // Claude: auf diese Giga-Version warten (geschuetzt durch mtx)
 bool warVerbunden = false; char letzteAmpel = 'g'; unsigned long piepT = 0;
 float animT = 0; unsigned long animLast = 0;
 
@@ -566,6 +567,13 @@ void loop() {
   if (hatEinst) { ei = neuEinst; hatEinst = false; s2 = true; }
   xSemaphoreGive(mtx);
   if (s1) statusLesen(st.c_str());
+  if (s1) {                                        // uebernommene Aenderung ist auf dem Giga angekommen
+    bool da = false;
+    xSemaphoreTake(mtx, portMAX_DELAY);
+    if (kWarteVersion.length() && S.version == kWarteVersion) { da = true; kWarteVersion = ""; }
+    xSemaphoreGive(mtx);
+    if (da) { meldung("Neue Version laeuft"); M5.Speaker.tone(1319, 110); delay(130); M5.Speaker.tone(1760, 220); }
+  }
   if (s2) einstLesen(ei.c_str());
   if (kZeigen) { kZeigen = false; seite = P_CLAUDE; }
   tasten();
