@@ -6,7 +6,7 @@ name: Firmware bauen und bereitstellen
 on:
   push:
     branches: [main]
-    paths: ['Parcours1/**', 'tools/**', '.github/workflows/**']
+    paths: ['Parcours1/**', 'tools/**', 'modell/**', '.github/workflows/**']
   workflow_dispatch:
 
 permissions:
@@ -55,6 +55,7 @@ jobs:
           mkdir -p site
           python3 -I tools/make_ota.py build/Parcours1.lzss site/Parcours1.ota
           cp build/Parcours1.ino.bin site/Parcours1.bin
+          cp modell/parcours1.glb site/modell.glb
           echo "$SHA" > site/version.txt
           printf '<!doctype html><meta charset="utf-8"><title>Parcours 1 Firmware</title><p>Firmware %s (%s)</p><p><a href="Parcours1.ota">Parcours1.ota</a> · <a href="Parcours1.bin">Parcours1.bin</a></p>\n' "$SHA" "$(date -u '+%Y-%m-%d %H:%M UTC')" > site/index.html
           ls -l site

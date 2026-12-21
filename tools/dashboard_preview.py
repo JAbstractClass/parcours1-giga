@@ -7,6 +7,7 @@ import json, os, sys, time, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 
+MODELL = os.path.join(os.path.dirname(__file__), "..", "modell", "parcours1.glb")
 HTML = os.path.join(os.path.dirname(__file__), "..", "Parcours1", "dashboard.html")
 GIGA = sys.argv[1] if len(sys.argv) > 1 else ""
 START = time.time()
@@ -27,7 +28,7 @@ def status():
     ph = time.time() % 12; n = int((time.time() - START) / 12)
     S["m1"] = [2310, n, 2290, 1 if ph < 2.3 else 0, int(ph * 1000) if ph < 2.3 else 0]
     S["m2"] = [1740, n, 1760, 1 if 2.3 <= ph < 4.0 else 0, int((ph - 2.3) * 1000) if 2.3 <= ph < 4.0 else 0]
-    S["st"] = [E["strecke1"], E["strecke2"]]; S["mstoer"] = False; S["mh"] = ""; S["a8"] = 1023; S["f2"] = n * 4
+    S["st"] = [E["strecke1"], E["strecke2"]]; S["mstoer"] = S.get("_stoer") == "mess"; S["mh"] = ""; S["a8"] = 1023; S["f2"] = n * 4
     S["stoss"] = int((time.time() % 4.5) * 1000); S["flanken"] = int(time.time() * 7)
     s = {k: v for k, v in S.items() if k[0] != "_"}; s["uptime"] = int(time.time() - START)
     s["abrufe"] = s["uptime"] // 60 + 1; s["daten"] = s["abrufe"] * 8
@@ -51,21 +52,31 @@ class H(BaseHTTPRequestHandler):
         if u.path == "/":
             html = open(HTML, encoding="utf-8").read().replace("%OTA_URL%", "http://192.168.0.10:8000/Parcours1.ota")
             return self.send(html, "text/html; charset=utf-8")
+        if u.path == "/modell.glb":
+            b = open(MODELL, "rb").read()
+            self.send_response(200); self.send_header("Content-Type", "model/gltf-binary")
+            self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b); return
         if GIGA:  # alles ausser der Seite selbst an den echten Giga weiterreichen
             try:
                 with urllib.request.urlopen("http://" + GIGA + self.path, timeout=4) as r:
                     return self.send(r.read().decode(), r.headers.get("Content-Type", "text/plain"))
             except Exception as e:
                 return self.send_error(502, str(e))
+        if u.path == "/stoer":  # nur Vorschau: /stoer?art=stau | mess | m5 loest eine Stoerung aus
+            art = parse_qs(u.query).get("art", [""])[0]
+            S.update(_stoer=art, ampel="r", stau=art == "stau", m5="verloren" if art == "m5" else "ok",
+                     grund={"stau": "Kugelstau: seit 30 s keine Kugel", "m5": "Verbindung zum M5Stack verloren - Anlage gestoppt"}.get(art, "Murmel oben (A6) freigegeben, aber nach 50 s nicht unten (A8) angekommen"))
+            return self.send(json.dumps(status()))
         if u.path == "/status": return self.send(json.dumps(status()))
         if u.path == "/cmd":
             c = parse_qs(u.query).get("c", [""])[0]
-            if c == "a": S["aufzug"] = not S["aufzug"]; S.update(notaus=False, ampel="g", grund="")
+            if c == "a": S["aufzug"] = not S["aufzug"]; S.update(notaus=False, ampel="g", grund="", stau=False, _stoer="", m5="ok")
             elif c == "w": S["weiche"] = 3 - S["weiche"]
             elif c == "h": S["hebel"] = 3 - S["hebel"]
             elif c == "z": S["_ls0"] = S.get("_ls0", 0) - S.get("ls", 0)
             elif c == "s": S["stopp"] = True; S["_zu"] = time.time() + .3; S["kugeln"] += 1
             elif c == "l": S["leds"] = not S["leds"]
+            elif c == "q": S.update(notaus=False, ampel="g", grund="", stau=False, _stoer="", m5="ok", ota="")
             elif c == "v": pass
             elif c == "j": S["weihnacht"] = not S["weihnacht"] and S["lied"] > 0
             elif c == "x": S.update(aufzug=False, stopp=False, notaus=True, ampel="r", grund="Not-Aus")

@@ -196,6 +196,8 @@ void webStatusSeriell() {
 // 'r' = Fehler oder Not-Aus, 'o' = kein Internet, 'g' = alles ok
 bool otaFehler() { return otaMeldung.length() > 0 && !otaMeldung.startsWith("Update laeuft"); }
 
+void otaQuittieren() { if (otaFehler()) otaMeldung = ""; }
+
 char ampel() {
   if (notAus || otaFehler() || m5Verloren || stau || messStoerung.length()) return 'r';
   if (!wlanOk || WiFi.status() != WL_CONNECTED || !internetOk) return 'o';

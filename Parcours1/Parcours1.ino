@@ -17,7 +17,7 @@
 //   x = alles stoppen   n = WLANs in Reichweite anzeigen
 //   g = GitHub-Verbindung testen   u = Update von GitHub jetzt laden   v = Servo-Test   j = Weihnachtsmodus
 //   k = Lichtschranke neu einlernen (Ruhepegel)   z = Murmelzaehler der Lichtschranke auf 0
-//   q = Stoerung der Zeitmessung quittieren
+//   q = alle Stoerungen quittieren (auch Not-Aus), startet nichts
 //
 // Zeitmessung: zwei Wege enden beide am Shock-Sensor unten (A8), der jede Murmel bekommt:
 //   Weg 1: Shock oben (A6, Stoppstelle) -> Freigabe startet die Zeit -> Shock unten (220 cm)
@@ -121,6 +121,8 @@ int SENSOR_AN          = 1;     // 1 = Stoppstelle gibt nur frei, wenn der Senso
 int SENSOR_INV         = 0;     // 1, falls der Sensor "Kugel" und "keine Kugel" vertauscht meldet
 int STOPP_NACHLAUF_MS  = 120;   // mit Sensor: so lange nach dem Durchrollen noch offen, dann zu
 int SENSOR_TYP         = 1;     // 0 = Reflex (Kugel liegt davor), 1 = Shock (Kugel schlaegt auf)
+const unsigned long SHOCK_RUHE_MS = 600;     // Shock: so lange nach dem Aufprall warten, bis die Kugel wirklich an der Stoppstelle liegt
+const unsigned long NACHGRIFF_MS  = 10000;   // Shock: so lange keine Freigabe -> trotzdem einmal oeffnen (liegengebliebene Kugel)
 int SENSOR_SPERR_MS    = 150;   // Shock: Mindestabstand zwischen zwei Kugeln (Prellen der Feder ausblenden)
 int STAU_S             = 30;    // Kugelstau melden, wenn der Aufzug so lange laeuft, ohne dass eine Kugel ankommt (0 = aus)
 int M5_WAECHTER        = 1;     // 1 = Anlage stoppt, wenn das verbundene M5Stack nicht mehr antwortet
@@ -167,6 +169,7 @@ volatile int m5Rssi = 0;       // WLAN-Staerke des M5 (kommt mit dem Lebenszeich
 bool m5Ton = false;            // M5 meldet im Lebenszeichen, dass es das Lied selbst abspielen kann
 bool weicheLinks = true, hebelLinks = true;
 unsigned long stoppZeit = 0;
+unsigned long freigabeT = 0;    // letzte Freigabe bzw. Start des Aufzugs, fuer den Nachgriff
 bool live = false;              // 'm': Tasterwerte laufend ausgeben
 unsigned long liveZeit = 0;
 
@@ -226,12 +229,15 @@ bool gedrueckt(Taster& t) {
 }
 
 // ---------- Funktionen ----------
-// Stoerungen quittieren, ohne etwas zu starten (rechter Taster)
+// Alle Stoerungen sofort quittieren, ohne etwas zu starten (rechter Taster, 'q', Dashboard).
+// Liegt eine Ursache weiter an, meldet die jeweilige Ueberwachung sie neu.
 void messQuittieren();
 void quittieren() {
-  bool war = notAus || m5Verloren || stau || messStoerung.length();
+  bool war = notAus || m5Verloren || stau || messStoerung.length() || otaFehler();
   notAus = false; m5Verloren = false; stau = false; letzteKugelT = millis();
-  if (messStoerung.length()) messQuittieren();
+  messQuittieren();
+  otaQuittieren();
+  ledUpdate();
   Serial.println(war ? "Stoerungen quittiert" : "Quittieren: keine Stoerung aktiv");
 }
 
@@ -242,7 +248,7 @@ void setAufzug(bool an) {
   if (an) { notAus = false; m5Verloren = false; stau = false; messStoerung = ""; letzteKugelT = millis(); }   // Starten quittiert Stoerungen
   int v = an ? AUFZUG_PWM : 0;
   motor(AUFZUG_A, AUFZUG_B, AUFZUG_UMKEHREN ? -v : v);
-  stoppZeit = millis();
+  stoppZeit = freigabeT = millis();
   Serial.println(an ? "Aufzug AN" : "Aufzug AUS");
 }
 
@@ -256,12 +262,14 @@ void setStopp(bool offen) {
   stoppOffen = offen;
   servoWinkel(offen ? STOPP_AUF : STOPP_ZU);
   stoppZeit = millis();
+  if (offen) freigabeT = stoppZeit;
   Serial.println(offen ? "Stoppstelle offen" : "Stoppstelle zu");
 }
 
 // ---------- Kugelsensor ----------
 bool kugelDa = false, kugelRoh = false;
 unsigned long kugelSeit = 0, kugelWeg = 0;
+unsigned long kugelAnT = 0;     // Shock: erster Aufprall der wartenden Kugel
 uint32_t kugelZaehler = 0;      // Kugeln, die durch die Stoppstelle gerollt sind (seit Neustart)
 
 bool sensorRoh() {
@@ -296,6 +304,7 @@ void sensorUpdate() {
   if (SENSOR_TYP == 1) {
     static uint32_t burstF = 0; static unsigned long burstT = 0; static bool burst = false;
     if (stossPruefen(stossFlanken, stossGesehen, burstF, burstT, burst, stossZeit, SENSOR_EMPF, SENSOR_SPERR_MS)) {
+      if (!kugelDa) kugelAnT = millis();
       kugelDa = true;                               // wartet jetzt an der Stoppstelle, bis freigegeben wird
       if (SENSOR_AN) { kugelZaehler++; letzteKugelT = millis(); stau = false; Serial.print("Kugel angekommen (Stoss), Zaehler "); Serial.println(kugelZaehler); }
     }
@@ -642,7 +651,15 @@ unsigned long laufSekunden() { return (laufMs + (aufzugAn ? millis() - laufSeit 
 // Automatik (manuell = false): nur, wenn der Sensor eine Kugel sieht. Von Hand (Dashboard, 's'): immer.
 bool freigeben(bool manuell) {
   if (stoppOffen) return true;
-  if (!manuell && SENSOR_AN && !kugelDa) return false;
+  if (!manuell && SENSOR_AN) {
+    if (SENSOR_TYP == 1) {
+      // Ein Aufprall wird nur einmal gemeldet. Rollt die Kugel bei der Freigabe nicht durch, oder warten mehrere,
+      // kommt kein neuer Stoss. Deshalb nach NACHGRIFF_MS auch ohne Meldung oeffnen, sonst steht die Bahn fuer immer.
+      if (kugelDa) { if (millis() - kugelAnT < SHOCK_RUHE_MS) return false; }
+      else if (millis() - freigabeT < max(NACHGRIFF_MS, (unsigned long)STOPP_INTERVALL_MS)) return false;
+      else Serial.println("Stoppstelle: Nachgriff ohne Sensormeldung");
+    } else if (!kugelDa) return false;
+  }
   if (!SENSOR_AN) kugelZaehler++;                 // ohne Sensor: Freigaben zaehlen
   if (SENSOR_AN && kugelDa) messStart();          // gemeldete Murmel faehrt los -> Zeit Weg 1 laeuft
   if (SENSOR_TYP == 1) kugelDa = false;            // Shock: die gemeldete Kugel ist damit weg
@@ -875,7 +892,7 @@ bool befehl(char c) {
     case 'j': return setWeihnacht(!(weihnacht || baumAn));
     case 'k': lsEinlernen();        return true;
     case 'z': lsZaehler = 0; lsGemeldet = 0; Serial.println("Murmelzaehler auf 0"); return true;
-    case 'q': messQuittieren();     return true;
+    case 'q': quittieren();         return true;
   }
   return false;
 }
