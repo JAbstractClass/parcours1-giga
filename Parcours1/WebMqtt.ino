@@ -93,6 +93,8 @@ void mqttNachricht(int groesse) {
   if (thema == "p1/cmd" && text.length() == 1 && strchr("awhslxvjkzq", text[0])) { befehl(text[0]); statusT = 0; }
   else if (thema == "p1/set") {
     int e = text.indexOf('=');
+    // "aufzug=0/1": Aufzug gezielt aus/an (nicht umschalten), damit Claudes Befehle sicher wirken
+    if (e > 0 && text.substring(0, e) == "aufzug") { setAufzug(text.substring(e + 1).toInt() != 0); statusT = 0; return; }
     if (e > 0 && einstSetzen(text.substring(0, e), text.substring(e + 1).toInt())) { einstAnwenden(); einstSpeichern(); }
     einstSenden = true;
   }

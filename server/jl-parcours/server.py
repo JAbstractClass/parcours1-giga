@@ -325,7 +325,12 @@ def claude_lauf(job):
     for z in ergebnis.splitlines():
         m = re.match(r"^\W*AKTION:\s*(\S+)\s*$", z.strip(), re.I)
         if m and AKTIONEN.match(m.group(1).lower()):
-            akt.append(m.group(1).lower())
+            a = m.group(1).lower()
+            if a in ("aufzug_an", "aufzug_aus"):
+                # gezielt setzen statt umschalten (der Zustand am M5 kann veraltet sein), zur Sicherheit doppelt
+                a = "set_aufzug=" + ("1" if a == "aufzug_an" else "0")
+                akt.append(a)
+            akt.append(a)
         elif not m:
             rest.append(z)
     job["aktionen"] = akt[:30]
