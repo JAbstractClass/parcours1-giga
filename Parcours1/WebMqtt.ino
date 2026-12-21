@@ -29,7 +29,7 @@ public:
     if (!s) { voll = 0; return; }
     int n = s->send(puf, voll);                       // Socket ist nicht blockierend
     if (n > 0) { voll -= n; memmove(puf, puf + n, voll); fortschritt = millis(); }
-    else if (millis() - fortschritt > 8000) stop();   // 8 s nichts losgeworden: Verbindung ist tot
+    else if (millis() - fortschritt > 2000) stop();   // 2 s nichts losgeworden: neu verbinden, bevor der M5-Waechter (5 s) die Anlage stoppt
   }
   int connect(IPAddress ip, uint16_t port) override { voll = 0; return WiFiClient::connect(ip, port); }
   int connect(const char* host, uint16_t port) override { voll = 0; return WiFiClient::connect(host, port); }

@@ -124,7 +124,6 @@ int SENSOR_INV         = 0;     // 1, falls der Sensor "Kugel" und "keine Kugel"
 int STOPP_NACHLAUF_MS  = 120;   // mit Sensor: so lange nach dem Durchrollen noch offen, dann zu
 int SENSOR_TYP         = 1;     // 0 = Reflex (Kugel liegt davor), 1 = Shock (Kugel schlaegt auf)
 const unsigned long SHOCK_RUHE_MS = 600;     // Shock: so lange nach dem Aufprall warten, bis die Kugel wirklich an der Stoppstelle liegt
-const unsigned long NACHGRIFF_MS  = 10000;   // Shock: so lange keine Freigabe -> trotzdem einmal oeffnen (liegengebliebene Kugel)
 int SENSOR_SPERR_MS    = 150;   // Shock: Mindestabstand zwischen zwei Kugeln (Prellen der Feder ausblenden)
 int STAU_S             = 30;    // Kugelstau melden, wenn der Aufzug so lange laeuft, ohne dass eine Kugel ankommt (0 = aus)
 int M5_WAECHTER        = 1;     // 1 = Anlage stoppt, wenn das verbundene M5Stack nicht mehr antwortet
@@ -201,7 +200,6 @@ volatile int m5Rssi = 0;       // WLAN-Staerke des M5 (kommt mit dem Lebenszeich
 bool m5Ton = false;            // M5 meldet im Lebenszeichen, dass es das Lied selbst abspielen kann
 bool weicheLinks = true, hebelLinks = true;
 unsigned long stoppZeit = 0;
-unsigned long freigabeT = 0;    // letzte Freigabe bzw. Start des Aufzugs, fuer den Nachgriff
 bool live = false;              // 'm': Tasterwerte laufend ausgeben
 unsigned long liveZeit = 0;
 
@@ -280,7 +278,7 @@ void setAufzug(bool an) {
   if (an) { notAus = false; m5Verloren = false; stau = false; messStoerung = ""; letzteKugelT = millis(); }   // Starten quittiert Stoerungen
   int v = an ? AUFZUG_PWM : 0;
   motor(AUFZUG_A, AUFZUG_B, AUFZUG_UMKEHREN ? -v : v);
-  stoppZeit = freigabeT = millis();
+  stoppZeit = millis();
   Serial.println(an ? "Aufzug AN" : "Aufzug AUS");
 }
 
@@ -294,7 +292,6 @@ void setStopp(bool offen) {
   stoppOffen = offen;
   servoWinkel(offen ? STOPP_AUF : STOPP_ZU);
   stoppZeit = millis();
-  if (offen) freigabeT = stoppZeit;
   Serial.println(offen ? "Stoppstelle offen" : "Stoppstelle zu");
 }
 
@@ -430,12 +427,17 @@ void messHinweisSetzen(const String& h) {
   messHinweis = h; messHinweisT = millis();
   Serial.print("Hinweis Zeitmessung: "); Serial.println(h);
 }
+// Eine einzelne verpasste Murmel ist nur ein Hinweis (Sensor kann eine uebersehen oder ein Rumpeln mitzaehlen).
+// Erst wenn MESS_FEHLER_MAX hintereinander fehlen und dazwischen keine unten ankommt, ist es eine Stoerung.
+const int MESS_FEHLER_MAX = 3;
+int messFehler = 0;
 void messStoerungSetzen(const String& g) {
+  if (++messFehler < MESS_FEHLER_MAX) { messHinweisSetzen(g); return; }
   if (!messStoerung.length()) messStoerung = g;
   Serial.print("STOERUNG: "); Serial.println(g);
 }
 void messQuittieren() {
-  messStoerung = ""; messHinweis = ""; n1 = n2 = 0;
+  messStoerung = ""; messHinweis = ""; n1 = n2 = 0; messFehler = 0;
   Serial.println("Zeitmessung: Stoerung quittiert");
 }
 void messZeitAusgeben(const char* was, uint32_t ms, int mm) {
@@ -460,6 +462,7 @@ unsigned long messAbweichung(unsigned long dauer, uint32_t n, uint32_t summe) {
 
 // Murmel am Shock-Sensor unten: gehoert zur aeltesten Murmel des Wegs, der zeitlich besser passt
 void messUnten(unsigned long t) {
+  messFehler = 0;
   bool w1 = n1 > 0 && t >= q1[0], w2 = n2 > 0 && t >= q2[0];
   if (w1 && w2) {
     bool beideBekannt = m1N && m2N;
@@ -684,13 +687,8 @@ unsigned long laufSekunden() { return (laufMs + (aufzugAn ? millis() - laufSeit 
 bool freigeben(bool manuell) {
   if (stoppOffen) return true;
   if (!manuell && SENSOR_AN) {
-    if (SENSOR_TYP == 1) {
-      // Ein Aufprall wird nur einmal gemeldet. Rollt die Kugel bei der Freigabe nicht durch, oder warten mehrere,
-      // kommt kein neuer Stoss. Deshalb nach NACHGRIFF_MS auch ohne Meldung oeffnen, sonst steht die Bahn fuer immer.
-      if (kugelDa) { if (millis() - kugelAnT < SHOCK_RUHE_MS) return false; }
-      else if (millis() - freigabeT < max(NACHGRIFF_MS, (unsigned long)STOPP_INTERVALL_MS)) return false;
-      else Serial.println("Stoppstelle: Nachgriff ohne Sensormeldung");
-    } else if (!kugelDa) return false;
+    if (!kugelDa) return false;                   // nur oeffnen, wenn wirklich eine Kugel gemeldet ist
+    if (SENSOR_TYP == 1 && millis() - kugelAnT < SHOCK_RUHE_MS) return false;   // Shock: Kugel erst zur Ruhe kommen lassen
   }
   if (!SENSOR_AN) kugelZaehler++;                 // ohne Sensor: Freigaben zaehlen
   if (SENSOR_AN && kugelDa) messStart();          // gemeldete Murmel faehrt los -> Zeit Weg 1 laeuft
