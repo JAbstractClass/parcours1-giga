@@ -585,7 +585,7 @@ const $=id=>document.getElementById(id),B=document.body;
 const DPR=()=>Math.min(devicePixelRatio||1,3);
 const MONO=getComputedStyle(document.documentElement).getPropertyValue('--mono');
 const P1=window.P1={S:null,events:[],cmd:null,view:'o',amp:'g'};
-const SEN=[];let polling=false,UPL=false,lastOk=0,lat=0,runMs=0,runSince=null,swc=0,up=null,stT=0,ota='',TAKT=8000,TAB='home';
+const SEN=[];let polling=false,UPL=false,lastOk=0,lat=0,runMs=0,runSince=null,swc=0,up=null,stT=0,ota='',UPD=0,TAKT=8000,TAB='home';
 
 const dur=s=>{s=Math.max(0,Math.floor(s));const h=Math.floor(s/3600),m=Math.floor(s%3600/60),x=s%60;return(h?h+':':'')+String(m).padStart(2,'0')+':'+String(x).padStart(2,'0')};
 /* Grosser Schriftzug: art = titel | ok | not | '' */
@@ -640,6 +640,7 @@ function render(s){
   B.classList.toggle('run',s.aufzug);
   const r=ROUTE(s);
   if(s.notaus)head('Not-Aus','Alle Motoren aus · erst quittieren, dann starten');
+  else if(s.upd>0)head('Update kommt','Startet in '+s.upd+' s · jede Bedienung verschiebt es');
   else head(s.aufzug?'In Betrieb':'Bereit',s.aufzug?'Kugeln fahren '+r[0]+' und '+r[1]:'Alles bereit für die nächste Fahrt');
   $('qb_a').classList.toggle('on',s.aufzug);$('qb_at').textContent=s.aufzug?'Anhalten':'Starten';$('qb_ai').setAttribute('href',s.aufzug?'#i-stop':'#i-play');
   $('qb_l').classList.toggle('on',s.leds);$('qb_s').classList.toggle('on',s.stopp);
@@ -686,10 +687,13 @@ function render(s){
   if(s.daten!==undefined){const b=s.daten+s.abrufe*7000;$('k_dat').textContent=b<1e6?Math.round(b/1e3)+' KB':(b/1e6).toFixed(1)+' MB';if(s.uptime>60)$('k_dat_s').textContent='≈ '+(b/s.uptime*3.6/1e3).toFixed(1)+' MB pro Stunde';}
   $('f_ver').textContent=s.version;$('f_gh').textContent=s.github||'–';$('f_date').textContent=s.datum;$('f_ip').textContent=s.ip;
   const pend=s.auto&&s.github&&s.github!==s.version;
-  const fw=!s.auto?'Lokale Version · kein Auto-Update':pend?'Update gefunden · lädt gleich':'Aktuell · Auto-Update an';
+  const fw=!s.auto?'Lokale Version · kein Auto-Update':pend?(s.upd>0?'Update startet in '+s.upd+' s':s.upd<0?'Update bereit · startet, wenn 30 s nichts läuft':'Update gefunden'):'Aktuell · Auto-Update an';
   $('f_auto').textContent=fw;$('f_st').classList.toggle('warn',!s.auto||pend);rowSet('z_f',false,fw+' · '+s.version);
   [...$('lamp').children].forEach(b=>b.classList.toggle('on',b.dataset.f===(s.lampe||'a')));
-  ota=s.ota||'';$('otamsg').textContent=ota;$('tab_sys').classList.toggle('alert',!!(pend||ota));
+  if(s.upd>0&&!(UPD>0))slam('Update kommt','In '+s.upd+' s startet der Giga neu und ist ein paar Minuten weg','ok',4500);
+  else if(s.upd<0&&!UPD)toast('Update bereit · startet, wenn 30 s nichts läuft',5000);
+  UPD=s.upd||0;
+  ota=s.ota||(UPD>0&&UPD<6?'Update startet':'');$('otamsg').textContent=ota;$('tab_sys').classList.toggle('alert',!!(pend||ota));
   $('z_t').textContent=amp==='g'?'Alles ok':amp==='o'?'Offline':'Achtung';
   if(p){
     const ev=k=>P1.events.push(k);
@@ -733,8 +737,8 @@ setInterval(()=>{
   if(up)$('k_up').textContent=dur(up.v+(Date.now()-up.at)/1000);
   const ok=Date.now()-lastOk<4000;B.classList.toggle('live',ok);B.classList.toggle('lost',!ok&&!!lastOk);
   const a=P1.amp,S=P1.S;
-  $('conn').textContent=!ok?(lastOk?'Getrennt':'Verbinde …'):a==='r'?(S&&S.notaus?'Not-Aus':'Fehler'):a==='o'?'Verbunden · kein Internet':'Verbunden · gerade aktualisiert';
-  if(!ok&&lastOk){B.classList.remove('run');if(ota)head('Update läuft','Neue Software wird installiert · ca. 30 s');else head('Getrennt','Giga nicht erreichbar · bist du im Hotspot?');}
+  $('conn').textContent=!ok?(lastOk?'Getrennt':'Verbinde …'):a==='r'?(S&&S.notaus?'Not-Aus':'Fehler'):a==='o'?'Verbunden · kein Internet':UPD<0?'Verbunden · Update bereit':'Verbunden · gerade aktualisiert';
+  if(!ok&&lastOk){B.classList.remove('run');if(ota)head('Update läuft','Neue Software wird installiert · dauert ein paar Minuten');else head('Getrennt','Giga nicht erreichbar · bist du im Hotspot?');}
   else if(!lastOk&&performance.now()>5000)head('Getrennt','Giga nicht erreichbar · bist du im Hotspot?');
 },1000);
 

@@ -90,6 +90,7 @@ void mqttNachricht(int groesse) {
   }
   if (thema == "p1/claude/ok") { claudeOk = text; return; }   // "<job>:ja" oder "<job>:nein", in der Hauptschleife gesendet
   if (thema == "p1/token") { if (text.length() >= 24 && text.length() < 100) p1Token = text; return; }
+  if (thema == "p1/cmd" || thema == "p1/set") bedient();
   if (thema == "p1/cmd" && text.length() == 1 && strchr("awhslxvjkzq", text[0])) { befehl(text[0]); statusT = 0; }
   else if (thema == "p1/set") {
     int e = text.indexOf('=');
@@ -118,7 +119,7 @@ void mqttSetup() {
 void m5Waechter() {
   if (!m5Aktiv || millis() - m5Hb < M5_TIMEOUT_MS) return;
   m5Aktiv = false;
-  if (M5_WAECHTER) {
+  if (M5_WAECHTER && (aufzugAn || stoppOffen || weiche.aktiv || hebel.aktiv)) {   // steht alles, ist nichts zu sichern: kein Alarm
     motorenStopp();   // Weihnachtsmodus laeuft weiter, die Musik kommt dann von der Anlage
     m5Verloren = true;
     Serial.println("STOERUNG: Verbindung zum M5Stack verloren -> sicherer Zustand (alles aus)");

@@ -272,6 +272,7 @@ void quittieren() {
 }
 
 void setAufzug(bool an) {
+  bedient();
   if (an && !aufzugAn) laufSeit = millis();
   if (!an && aufzugAn) laufMs += millis() - laufSeit;
   aufzugAn = an;
@@ -907,6 +908,7 @@ void musikUpdate() {
 
 // ein Befehl - gemeinsam fuer seriellen Monitor und Weboberflaeche
 bool befehl(char c) {
+  bedient();                                       // verschiebt ein wartendes Auto-Update
   switch (c) {
     case 'a': setAufzug(!aufzugAn); return true;
     case 'w': umschalten(weiche);   return true;

@@ -62,6 +62,8 @@ class H(BaseHTTPRequestHandler):
                     return self.send(r.read().decode(), r.headers.get("Content-Type", "text/plain"))
             except Exception as e:
                 return self.send_error(502, str(e))
+        if u.path == "/upd":    # nur Vorschau: /upd?n=-1 (bereit) oder /upd?n=15 (Countdown)
+            S["upd"] = int(u.query.split("=")[1]); S["github"] = "neu5678"; return self.send("ok", "text/plain")
         if u.path == "/stoer":  # nur Vorschau: /stoer?art=stau | mess | m5 loest eine Stoerung aus
             art = parse_qs(u.query).get("art", [""])[0]
             S.update(_stoer=art, ampel="r", stau=art == "stau", m5="verloren" if art == "m5" else "ok",

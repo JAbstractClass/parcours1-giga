@@ -49,6 +49,14 @@ bool erstePruefung = true;
 // hielt frueher einmal pro Minute die ganze Anlage und die Webseite an.
 volatile bool ghStart = false, ghLaeuft = false, ghFertig = false;
 String ghVersion = "";
+// Auto-Update nie mitten im Betrieb: erst wenn UPD_RUHE_MS lang nichts lief und nichts bedient wurde,
+// dann UPD_COUNTDOWN_MS Countdown (jede Bedienung bricht ihn ab). updRest steht im Status als "upd":
+// 0 = kein Update, -1 = bereit, wartet auf Ruhe, >0 = startet in so vielen Sekunden.
+const unsigned long UPD_RUHE_MS = 30000, UPD_COUNTDOWN_MS = 20000;
+String updBereit = "";
+int updRest = 0;
+unsigned long aktivT = 0;             // letzte Bewegung oder Bedienung
+void bedient() { aktivT = millis(); }
 rtos::Thread ghThread(osPriorityNormal, 24 * 1024, nullptr, "github");
 bool internetOk = false;      // letzter Abruf von GitHub hat geklappt
 char lampeModus = 'a';        // Statuslampe: 'a' = automatisch, sonst feste Farbe zum Testen (g o r b w 0)
@@ -265,6 +273,7 @@ String statusJson() {
   s += ",\"rssi\":";        s += String(WiFi.RSSI());
   s += ",\"github\":\""; s += neuesteVersion;
   s += "\",\"auto\":";     s += autoUpdate() ? "true" : "false";
+  s += ",\"upd\":";       s += updRest;
   s += ",\"daten\":";     s += String(datenBytes);
   s += ",\"abrufe\":";    s += String(datenAbrufe);
   s += ",\"ampel\":\"";   s += ampel();
@@ -364,6 +373,7 @@ void webLoop() {
 
   if (otaUrl.length() && !ghLaeuft) { String u = otaUrl; otaUrl = ""; otaStart(u); }
   githubPruefen();
+  updatePlanen();
 
   // Browser oeffnen gern Verbindungen auf Vorrat, ohne etwas zu fragen: darauf nicht warten,
   // sondern in den naechsten Durchlaeufen wieder nachsehen.
@@ -493,6 +503,8 @@ void otaStart(const String& url) {
   allesStopp();
   Serial.print("OTA-Update von "); Serial.println(url);
   otaMeldung = "Update laeuft ...";
+  mqttSenden("p1/status", statusJson());   // letzte Nachricht, bevor es still wird
+  delay(100);
 
   otaVorbereiten();
   if (!otaBereit) { Serial.println(otaMeldung); return; }
@@ -573,11 +585,26 @@ void githubErgebnis() {
   if (v != neuesteVersion) { Serial.print("GitHub: neueste Version "); Serial.println(v); }
   neuesteVersion = v;
   if (autoUpdate() && v != FW_VERSION && v != fehlVersion) {
-    Serial.println("GitHub: neue Firmware -> Update");
-    otaStart(String(OTA_BASIS) + "/Parcours1.ota");
-    fehlVersion = v;   // nur erreicht, wenn das Update fehlschlug (sonst Neustart)
-    Serial.println("GitHub: Auto-Update fehlgeschlagen, erst wieder bei neuer Version oder per Knopf");
+    if (!updBereit.length()) {
+      Serial.println("GitHub: neue Firmware bereit, warte auf Ruhe");
+      if (millis() - aktivT > UPD_RUHE_MS) aktivT = millis() - UPD_RUHE_MS;   // schon lange Ruhe: trotzdem der volle Countdown
+    }
+    updBereit = v;
   }
+}
+
+void updatePlanen() {
+  if (aufzugAn || stoppOffen || weiche.aktiv || hebel.aktiv || sprechen || musikLaeuft()) bedient();
+  if (!updBereit.length()) { updRest = 0; return; }
+  unsigned long ruhe = millis() - aktivT;
+  if (ruhe < UPD_RUHE_MS) { updRest = -1; return; }
+  if (ruhe < UPD_RUHE_MS + UPD_COUNTDOWN_MS) { updRest = 1 + (UPD_RUHE_MS + UPD_COUNTDOWN_MS - ruhe) / 1000; return; }
+  if (ghLaeuft) return;                // die laufende Abfrage erst fertig werden lassen
+  String v = updBereit; updBereit = ""; updRest = 0;
+  Serial.println("GitHub: Update startet");
+  otaStart(String(OTA_BASIS) + "/Parcours1.ota");
+  fehlVersion = v;   // nur erreicht, wenn das Update fehlschlug (sonst Neustart)
+  Serial.println("GitHub: Auto-Update fehlgeschlagen, erst wieder bei neuer Version oder per Knopf");
 }
 
 void githubPruefen() {

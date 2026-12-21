@@ -27,7 +27,8 @@ const uint16_t C_BG = 0x0841, C_CARD = 0x18E3, C_CARD2 = 0x2945, C_LINE = 0x3186
 #define F24 &fonts::efontJA_24
 #define FNUM &fonts::FreeSansBold18pt7b
 
-PicoMQTT::Server broker;
+#include "BrokerNetz.h"
+PicoMQTT::Server broker(std::unique_ptr<PicoMQTT::ServerSocketInterface>(new NetzServer(1883)));   // wartet nie auf ein haengendes Geraet
 extern volatile bool kZeigen;   // Claude.ino: Sprechtaste gedrueckt -> Claude-Seite zeigen
 WiFiUDP udp;
 M5Canvas cv(&M5.Display);
@@ -154,6 +155,9 @@ void statusLesen(const char* payload) {
   S.kugeln = j["kugeln"] | 0; S.uptime = j["uptime"] | 0; S.lauf = j["lauf"] | 0; S.flanken = j["flanken"] | 0;
   S.m1 = j["m1"][0] | 0; S.m2 = j["m2"][0] | 0; S.st1 = j["st"][0] | 0; S.st2 = j["st"][1] | 0;
   S.ls = j["ls"] | 0; S.lsu = j["lsu"] | false; S.lsb = j["lsb"] | false;
+  static int updAlt = 0; int upd = j["upd"] | 0;     // Giga kuendigt ein Update an
+  if (upd > 0 && updAlt <= 0) { meldung("Update in " + String(upd) + " s"); M5.Speaker.tone(988, 200); }
+  updAlt = upd;
   const char* a = j["ampel"] | "g"; S.ampel = a[0];
   const char* l = j["lampe"] | "a"; S.lampe = l[0];
   S.grund = (const char*)(j["grund"] | ""); S.version = (const char*)(j["version"] | "");

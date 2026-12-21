@@ -33,7 +33,7 @@ Im Dashboard oben rechts **Einstellen**: Geschwindigkeit des Aufzugs, Kraft und 
 
 ## M5Stack-Bedienpanel
 
-`M5Panel/` läuft auf einem M5Stack Core (3 Tasten). Das M5Stack ist selbst der MQTT-Broker und kündigt sich im Hotspot per UDP an, der Giga verbindet sich von allein, ganz ohne Internet. Webinterface und M5 zeigen denselben Zustand, Befehle von beiden Seiten gehen an den Giga.
+`M5Panel/` läuft auf einem M5Stack Core (3 Tasten). Das M5Stack ist selbst der MQTT-Broker und kündigt sich im Hotspot per UDP an, der Giga verbindet sich von allein, ganz ohne Internet. Webinterface und M5 zeigen denselben Zustand, Befehle von beiden Seiten gehen an den Giga. Der Netzwerkteil des Brokers (`M5Panel/BrokerNetz.h`) wartet nie auf ein einzelnes Gerät: Hängt z. B. der Mac, wird nur er getrennt, und der Giga bekommt weiter sein Lebenszeichen.
 
 - **Tasten Startseite:** A Menü · B Start/Stopp (lang halten = NOT-AUS) · C Kugel freigeben
 - **In Listen:** A Zurück · B Weiter · C OK. **Werte ändern:** A − · B + (halten = schnell) · C Speichern, A lang = abbrechen
@@ -106,6 +106,7 @@ Taster werden digital mit internem Pull-up gelesen: Die Analogwerte zeigen mit d
 
 - **Jede Firmware muss `Web.ino` mit dem OTA-Teil enthalten**, sonst geht das nächste Update nur noch per USB.
 - **Kaputter Sketch / Giga hängt:** RST doppelt drücken (Bootloader), dann per USB: `./flash.sh`
+- **Auto-Update nur in Ruhe:** Der Giga installiert eine neue Version erst, wenn 30 s lang nichts lief und nichts bedient wurde, und kündigt sie dann 20 s vorher an (Dashboard, M5). Jede Bedienung verschiebt das Update. Der Knopf „Jetzt von GitHub laden“ startet es sofort.
 - Lokal per USB mit ungespeicherten Änderungen gebaut → Firmware heißt `lokal` und macht **kein** Auto-Update (damit lokale Tests nicht überschrieben werden). Über den Knopf „Jetzt von GitHub laden“ geht es trotzdem.
 - WLAN-Daten stehen in `Parcours1/arduino_secrets.h` (öffentlich im Repo, bewusst so entschieden). eduroam geht mit dem Giga nicht (WPA2-Enterprise).
 - Motoren brauchen das 9 V-Netzteil, USB allein reicht nicht.
