@@ -95,6 +95,8 @@ void mqttNachricht(int groesse) {
     int e = text.indexOf('=');
     // "aufzug=0/1": Aufzug gezielt aus/an (nicht umschalten), damit Claudes Befehle sicher wirken
     if (e > 0 && text.substring(0, e) == "aufzug") { setAufzug(text.substring(e + 1).toInt() != 0); statusT = 0; return; }
+    // "quittieren=1": alle Stoerungen quittieren (fuer Claude, ohne neue M5-Firmware)
+    if (e > 0 && text.substring(0, e) == "quittieren") { quittieren(); statusT = 0; return; }
     if (e > 0 && einstSetzen(text.substring(0, e), text.substring(e + 1).toInt())) { einstAnwenden(); einstSpeichern(); }
     einstSenden = true;
   }

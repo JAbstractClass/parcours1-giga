@@ -96,6 +96,7 @@ eine eigene Zeile "AKTION: <name>". Diese Zeilen werden nicht vorgelesen, sonder
 Erlaubte Aktionen:
   aufzug_an, aufzug_aus, freigeben (eine Kugel durch die Stoppstelle), weiche1_looping, weiche1_vorbei,
   weiche2_spirale, weiche2_skurve, licht_an, licht_aus, servo_test, weihnacht_an, weihnacht_aus, notaus,
+  quittieren (alle Stoerungen quittieren, auch Not-Aus; startet nichts),
   warte_<sekunden> (z. B. warte_10, hoechstens 120),
   set_<einstellung>=<zahl> (z. B. set_aufzug_pwm=150, set_stopp_ms=200; Namen wie in WebEinstellungen.ino).
 Den aktuellen Zustand der Anlage bekommst du mit (JSON wie /status). Fuer Bedienwuensche reicht AKTION - dafuer
@@ -205,7 +206,7 @@ def schritt_text(block):
 verlauf = []                          # letzte Fragen/Antworten fuer Rueckfragen ("und jetzt schneller")
 letzter_job_mit_aenderung = None
 AKTIONEN = re.compile(r"^(aufzug_an|aufzug_aus|freigeben|weiche1_looping|weiche1_vorbei|weiche2_spirale|weiche2_skurve|"
-                      r"licht_an|licht_aus|servo_test|weihnacht_an|weihnacht_aus|notaus|warte_\d{1,3}|set_[a-z0-9_]{2,20}=-?\d{1,6})$")
+                      r"licht_an|licht_aus|servo_test|weihnacht_an|weihnacht_aus|notaus|quittieren|warte_\d{1,3}|set_[a-z0-9_]{2,20}=-?\d{1,6})$")
 JA = re.compile(r"^\W*(ja|jawohl|jo|ok|okay|uebernehmen|übernehmen|übernimm|uebernimm|mach das|passt|gerne)\b.{0,20}$", re.I)
 NEIN = re.compile(r"^\W*(nein|nee|ne|verwerfen|verwirf|lass es|abbrechen|vergiss es)\b.{0,20}$", re.I)
 
@@ -330,6 +331,8 @@ def claude_lauf(job):
                 # gezielt setzen statt umschalten (der Zustand am M5 kann veraltet sein), zur Sicherheit doppelt
                 a = "set_aufzug=" + ("1" if a == "aufzug_an" else "0")
                 akt.append(a)
+            elif a == "quittieren":
+                a = "set_quittieren=1"             # der Giga kennt das ueber p1/set, das M5 braucht kein Update
             akt.append(a)
         elif not m:
             rest.append(z)
