@@ -13,7 +13,39 @@
 //   p1/hb       M5 -> Giga   Lebenszeichen alle 500 ms. Bleibt es aus, geht die Anlage in den sicheren Zustand.
 #include <ArduinoMqttClient.h>
 
-WiFiClient mqttNetz;
+// Verbindung zum M5 mit eigenem Sendepuffer. Das normale write() wartet bis zu 1,5 s, wenn der kleine
+// Netzwerkpuffer des Giga (1072 Byte) noch nicht bestaetigt ist - so lange stand frueher die ganze
+// Hauptschleife (Webseite "nicht erreichbar", Servo, Sensor). Hier wird nie gewartet: was nicht
+// hineinpasst, bleibt im Puffer und geht beim naechsten Durchlauf raus.
+class PufferNetz : public WiFiClient {
+  uint8_t puf[3072]; size_t voll = 0; unsigned long fortschritt = 0;
+public:
+  using Print::write;
+  bool leer() { return voll == 0; }
+  bool platz(size_t n) { return voll + n <= sizeof(puf); }
+  void pumpen() {
+    if (!voll) return;
+    Socket* s = client ? client->getSocket() : nullptr;
+    if (!s) { voll = 0; return; }
+    int n = s->send(puf, voll);                       // Socket ist nicht blockierend
+    if (n > 0) { voll -= n; memmove(puf, puf + n, voll); fortschritt = millis(); }
+    else if (millis() - fortschritt > 8000) stop();   // 8 s nichts losgeworden: Verbindung ist tot
+  }
+  int connect(IPAddress ip, uint16_t port) override { voll = 0; return WiFiClient::connect(ip, port); }
+  int connect(const char* host, uint16_t port) override { voll = 0; return WiFiClient::connect(host, port); }
+  void stop() override { voll = 0; WiFiClient::stop(); }
+  size_t write(uint8_t b) override { return write(&b, 1); }
+  size_t write(const uint8_t* d, size_t n) override {
+    if (!platz(n)) pumpen();
+    if (!platz(n)) return 0;
+    if (!voll) fortschritt = millis();
+    memcpy(puf + voll, d, n); voll += n;
+    pumpen();
+    return n;
+  }
+  int available() override { pumpen(); return WiFiClient::available(); }
+};
+PufferNetz mqttNetz;
 MqttClient mqtt(mqttNetz);
 WiFiUDP suchUdp;
 const int SUCH_PORT = 47900;
@@ -36,11 +68,14 @@ void audioSenden(const char* thema, const uint8_t* daten, size_t n) {
   mqtt.endMessage();
 }
 
-void mqttSenden(const char* thema, const String& text) {
-  if (!mqtt.connected()) return;
+// false = gerade kein Platz im Puffer, spaeter nochmal versuchen
+bool mqttSenden(const char* thema, const String& text) {
+  if (!mqtt.connected()) return true;
+  if (!mqttNetz.platz(text.length() + strlen(thema) + 16)) return false;
   mqtt.beginMessage(thema, (unsigned long)text.length());
   mqtt.print(text);
   mqtt.endMessage();
+  return true;
 }
 
 void mqttNachricht(int groesse) {
@@ -134,6 +169,8 @@ void mqttLoop() {
     }
     return;
   }
-  if (einstSenden) { einstSenden = false; mqttSenden("p1/einst", einstJson()); }
-  if (millis() - statusT >= 250) { statusT = millis(); unsigned long ts = millis(); mqttSenden("p1/status", statusJson()); dSendA = max(dSendA, millis() - ts); }
+  mqttNetz.pumpen();
+  if (einstSenden && mqttSenden("p1/einst", einstJson())) einstSenden = false;
+  // haengt noch Altes im Puffer, diesen Status auslassen: der naechste ist ohnehin frischer
+  if (millis() - statusT >= 250 && mqttNetz.leer()) { statusT = millis(); unsigned long ts = millis(); mqttSenden("p1/status", statusJson()); dSendA = max(dSendA, millis() - ts); }
 }

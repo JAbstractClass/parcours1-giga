@@ -741,7 +741,9 @@ setInterval(()=>{
 },1000);
 
 /* Kommunikation */
-async function get(u){const t=performance.now();const r=await fetch(u,{cache:'no-store'});const j=await r.json();lat=Math.round(performance.now()-t);lastOk=Date.now();return j;}
+async function get(u,ms){const t=performance.now();const r=await fetch(u,{cache:'no-store',signal:AbortSignal.timeout(ms||2500)});const j=await r.json();lat=Math.round(performance.now()-t);lastOk=Date.now();return j;}
+/* Der Giga hat nur 4 Netzwerkplaetze und weist manchmal kurz ab: dann nochmal, statt gleich zu meckern */
+const nochmal=async(f,n=4)=>{for(let i=1;;i++)try{return await f();}catch(e){if(i>=n)throw e;await new Promise(r=>setTimeout(r,150*i));}};
 /* folge: Antworten, die vor einem Befehl losgeschickt wurden, sind veraltet und werden verworfen */
 let folge=0,offen=0;
 async function poll(){if(polling||offen)return;polling=true;const f=folge;try{const s=await get('/status');if(f===folge)render(s);}catch(e){}polling=false;}
@@ -752,7 +754,7 @@ async function cmd(c){
   folge++;offen++;const war=P1.S&&P1.S.ampel==='r',alt=P1.S;
   if(c==='q'&&alt){   /* Quittieren wirkt sofort in der Anzeige; der Giga bestaetigt gleich danach */
     render({...alt,ampel:alt.ampel==='r'?'g':alt.ampel,notaus:false,stau:false,mstoer:false,mh:'',grund:'',ota:/^Update l/.test(alt.ota||'')?alt.ota:'',m5:alt.m5==='verloren'?'getrennt':alt.m5});}
-  try{const s=await get('/cmd?c='+c);folge++;offen--;render(s);
+  try{const n=Math.random().toString(36).slice(2,10),s=await nochmal(()=>get('/cmd?c='+c+'&n='+n,c==='v'?9000:3000));folge++;offen--;render(s);
     if(c==='q'){if(s.ampel==='r')toast('Noch aktiv: '+(s.grund||'Fehler'));else if(war)slam('Alles klar','Alle Fehler quittiert','ok',1900);else toast('Keine Störung aktiv');}
     if(c==='j'&&!s.weihnacht&&!s.lied)toast('Erst ein Lied hochladen');
     if(b){b.classList.remove('busy');b.classList.add('done');setTimeout(()=>b.classList.remove('done'),700);}
@@ -843,7 +845,7 @@ function cfgFill(j){
     else e.classList.toggle('on',!!v[0]);});
   $('cfg_s').textContent=(j.gespeichert?'Änderungen gelten sofort und bleiben auf dem Giga gespeichert.':'Achtung: Speicher nicht verfügbar, Werte gelten nur bis zum Neustart.')+(chg?' '+chg+' Wert'+(chg>1?'e':'')+' geändert (●).':'');
 }
-async function cfgGet(q,quiet){try{cfgFill(await (await fetch('/einst'+q,{cache:'no-store'})).json());return true;}catch(e){if(!quiet)toast('Giga nicht erreichbar');return false;}}
+async function cfgGet(q,quiet){try{cfgFill(await nochmal(()=>get('/einst'+q,3000)));return true;}catch(e){if(!quiet)toast('Giga nicht erreichbar');return false;}}
 function cfgLoad(){if(!$('cfg_l').children.length)cfgBuild();cfgGet('');}
 async function cfgSet(k,v){if(await cfgGet('?k='+k+'&v='+v)&&navigator.vibrate)navigator.vibrate(6);}
 $('cfg_r').onclick=async()=>{if(await cfgGet('?reset=1'))toast('Startwerte wiederhergestellt');};

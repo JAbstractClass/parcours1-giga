@@ -45,6 +45,11 @@ mbed::Callback<void(const char*, uint32_t)> abrufZiel;
 String neuesteVersion = "";   // zuletzt auf GitHub gesehener Commit
 unsigned long letztePruefung = 0;
 bool erstePruefung = true;
+// Die GitHub-Abfrage laeuft in einem eigenen Thread: der HTTPS-Aufbau dauert Sekunden und
+// hielt frueher einmal pro Minute die ganze Anlage und die Webseite an.
+volatile bool ghStart = false, ghLaeuft = false, ghFertig = false;
+String ghVersion = "";
+rtos::Thread ghThread(osPriorityNormal, 24 * 1024, nullptr, "github");
 bool internetOk = false;      // letzter Abruf von GitHub hat geklappt
 char lampeModus = 'a';        // Statuslampe: 'a' = automatisch, sonst feste Farbe zum Testen (g o r b w 0)
 String fehlVersion = "";      // Auto-Update dieser Version ist fehlgeschlagen -> nicht endlos wiederholen
@@ -117,6 +122,7 @@ int httpsAbruf(const String& url, mbed::Callback<void(const char*, uint32_t)> cb
 // HTTPS-POST mit beliebigem Inhalt (Sprachaufnahme an jl-parcours). Antwort-Text in 'antwort'.
 String* postZiel = nullptr;
 int httpsSenden(const char* url, const uint8_t* daten, size_t n, String& antwort) {
+  for (unsigned long t0 = millis(); ghLaeuft && millis() - t0 < 8000; ) delay(10);   // GitHub-Abfrage erst fertig werden lassen
   zeitSicherstellen();
   static String ca = String(ISRG_ROOT_X1_PEM) + ISRG_ROOT_X2_PEM;   // minime.love66.app: Kette ueber ISRG Root X2
   antwort = ""; postZiel = &antwort;
@@ -304,13 +310,14 @@ String statusJson() {
 }
 
 void antwort(WiFiClient& c, const char* typ, const String& body, int code = 200) {
-  c.print("HTTP/1.1 "); c.print(code); c.println(code == 200 ? " OK" : " Fehler");
-  c.print("Content-Type: "); c.println(typ);
-  c.println("Cache-Control: no-store");
-  c.print("Content-Length: "); c.println(body.length());
-  c.println("Connection: close");
-  c.println();
-  c.print(body);
+  // In einem Stueck senden: viele kleine Pakete warten sonst jedes auf seine Bestaetigung
+  String k; k.reserve(200 + (body.length() < 3000 ? body.length() : 0));
+  k += "HTTP/1.1 "; k += code; k += code == 200 ? " OK" : " Fehler";
+  k += "\r\nContent-Type: "; k += typ;
+  k += "\r\nCache-Control: no-store\r\nContent-Length: "; k += body.length();
+  k += "\r\nConnection: close\r\n\r\n";
+  if (body.length() < 3000) { k += body; c.print(k); }
+  else { c.print(k); c.print(body); }
 }
 
 // %XX in URL-Parametern dekodieren
@@ -355,11 +362,24 @@ String zeile(WiFiClient& c, unsigned long timeout) {
 void webLoop() {
   if (!wlanOk) return;
 
-  if (otaUrl.length()) { String u = otaUrl; otaUrl = ""; otaStart(u); }
+  if (otaUrl.length() && !ghLaeuft) { String u = otaUrl; otaUrl = ""; otaStart(u); }
   githubPruefen();
 
-  WiFiClient c = server.accept();
-  if (!c) return;
+  // Browser oeffnen gern Verbindungen auf Vorrat, ohne etwas zu fragen: darauf nicht warten,
+  // sondern in den naechsten Durchlaeufen wieder nachsehen.
+  static WiFiClient c;
+  static bool offen = false;
+  static unsigned long offenT = 0;
+  if (!offen) {
+    c = server.accept();
+    if (!c) return;
+    offen = true; offenT = millis();
+  }
+  if (!c.available()) {
+    if (!c.connected() || millis() - offenT > 300) { c.stop(); offen = false; }
+    return;
+  }
+  offen = false;
 
   String req = zeile(c, 300);                 // z. B. "GET /cmd?c=a HTTP/1.1"
   if (req.length() == 0) { c.stop(); return; }   // Browser-Vorratsverbindung ohne Anfrage: nichts senden
@@ -383,7 +403,12 @@ void webLoop() {
     antwort(c, "application/json", statusJson());
   } else if (pfad.startsWith("/cmd")) {
     String cm = param(pfad, "c");
-    if (cm.length() == 1 && strchr("awhslxvjkzq", cm[0])) befehl(cm[0]);
+    // n = Nummer des Klicks: wiederholt das Dashboard einen Befehl, dessen Antwort verloren ging, nicht doppelt schalten
+    static String zuletzt[4]; static int zi = 0;
+    String nr = param(pfad, "n"); bool schon = false;
+    if (nr.length()) for (auto& z : zuletzt) if (z == nr) schon = true;
+    if (nr.length() && !schon) { zuletzt[zi] = nr; zi = (zi + 1) % 4; }
+    if (!schon && cm.length() == 1 && strchr("awhslxvjkzq", cm[0])) befehl(cm[0]);
     antwort(c, "application/json", statusJson());
   } else if (pfad.startsWith("/einst")) {
     // /einst -> alle Werte, /einst?k=weiche_ms&v=800 -> setzen, /einst?reset=1 -> Startwerte
@@ -531,17 +556,16 @@ String githubVersion() {
 // Update von GitHub beim naechsten loop ausfuehren (Knopf, serieller Befehl 'u')
 void githubUpdateAnfordern() { otaUrl = String(OTA_BASIS) + "/Parcours1.ota"; }
 
-void githubPruefen() {
-  // nicht pruefen, waehrend eine Weiche faehrt (die Abfrage blockiert ~1-2 s)
-  if (weiche.aktiv || hebel.aktiv) return;
-  if (musikLaeuft()) return;   // Abfrage blockiert kurz und wuerde das Lied stocken lassen
-  if (sprechen) return;        // waehrend der Aufnahme nichts blockieren
-  if (!erstePruefung && millis() - letztePruefung < UPDATE_PRUEF_MS) return;
-  if (erstePruefung && millis() < 5000) return;   // nach dem Start kurz warten
-  erstePruefung = false;
-  letztePruefung = millis();
+void ghLauf() {
+  for (;;) {
+    if (ghStart) { ghStart = false; ghVersion = githubVersion(); ghFertig = true; ghLaeuft = false; }
+    rtos::ThisThread::sleep_for(std::chrono::milliseconds(50));
+  }
+}
 
-  String v = githubVersion();
+void githubErgebnis() {
+  ghFertig = false;
+  String v = ghVersion;
   if (v.length() == 0) {
     Serial.print("GitHub: Version nicht abrufbar (Code "); Serial.print(letzterDownloadCode); Serial.println(")");
     return;
@@ -556,8 +580,24 @@ void githubPruefen() {
   }
 }
 
+void githubPruefen() {
+  if (ghLaeuft) return;
+  if (weiche.aktiv || hebel.aktiv) return;   // kein Update, waehrend eine Weiche faehrt
+  if (ghFertig) { githubErgebnis(); return; }
+  if (musikLaeuft()) return;
+  if (sprechen) return;        // waehrend der Aufnahme nichts blockieren
+  if (!erstePruefung && millis() - letztePruefung < UPDATE_PRUEF_MS) return;
+  if (erstePruefung && millis() < 5000) return;   // nach dem Start kurz warten
+  erstePruefung = false;
+  letztePruefung = millis();
+  static bool gestartet = false;
+  if (!gestartet) { gestartet = true; ghThread.start(ghLauf); }
+  ghLaeuft = true; ghStart = true;
+}
+
 // Diagnose ('g' im seriellen Monitor): Namensaufloesung und HTTPS-Abruf testen
 void githubDiagnose() {
+  if (ghLaeuft) { Serial.println("GitHub-Abfrage laeuft gerade, gleich nochmal"); return; }
   IPAddress ip;
   String host = String(OTA_BASIS);
   host.replace("https://", ""); host = host.substring(0, host.indexOf('/'));
