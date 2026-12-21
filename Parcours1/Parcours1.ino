@@ -48,9 +48,11 @@ const int SERVO_STOPP = 2;   // SERVO 1 (3-polig: Signal an ~2, VCC, GND)
 const int BAUM_RELAIS = 3;
 const bool BAUM_AKTIV_LOW = false;   // true, falls das Relais bei LOW anzieht (Baum dann genau verkehrt herum)
 bool baumAn = false;
+int SERVO_AN_2 = 0;                  // 1 = Stoppstelle steckt an SERVO 2 (z. B. wenn D2 defekt ist); das Baum-Relais ist dann ohne Funktion
+int servoPin = SERVO_STOPP;          // Pin, an dem der Servo gerade betrieben wird
 void setBaum(bool an) {
   baumAn = an;
-  digitalWrite(BAUM_RELAIS, an != BAUM_AKTIV_LOW ? HIGH : LOW);
+  if (servoPin != BAUM_RELAIS) digitalWrite(BAUM_RELAIS, an != BAUM_AKTIV_LOW ? HIGH : LOW);
   Serial.println(an ? "Weihnachtsbaum AN" : "Weihnachtsbaum AUS");
 }
 // Optional: RGB-LED-Modul (Sensorkit B09) als Statuslampe oben am Turm, "-" an GND.
@@ -147,7 +149,37 @@ void servoWinkel(int w) {
   servoSoll = constrain(w, 0, 180);
   if (STOPP_TEMPO <= 0 || servoIst < 0) servoSchreiben(servoSoll);
 }
+// Servo auf die eingestellte Buchse legen (SERVO 1 = D2, SERVO 2 = D3)
+void servoBuchse() {
+  int soll = SERVO_AN_2 ? BAUM_RELAIS : SERVO_STOPP;
+  if (soll == servoPin) return;
+  stopp.detach();
+  pinMode(servoPin, OUTPUT); digitalWrite(servoPin, LOW);
+  servoPin = soll;
+  stopp.attach(servoPin);
+  servoSchreiben(servoSoll);
+  setBaum(baumAn);
+  Serial.print("Servo jetzt an D"); Serial.println(servoPin);
+}
+// Laengster HIGH-Puls (us) am Servo-Pin, direkt am Pin zurueckgelesen: 0 = dauernd LOW, -1 = dauernd HIGH.
+// Nicht mit digitalRead: das wuerde den Pin auf Eingang umschalten.
+int servoPuls = -2;                    // -2 = noch nicht gemessen
+void servoMessen() {
+  uint32_t pn = digitalPinToPinName(servoPin);
+  GPIO_TypeDef* port = (GPIO_TypeDef*)(GPIOA_BASE + STM_PORT(pn) * 0x400UL);
+  uint32_t maske = 1UL << STM_PIN(pn), t0 = micros(), an = 0, laengster = 0;
+  bool hoch = false, tief = false, war = true;            // war = true: angebrochenen Puls am Anfang nicht mitzaehlen
+  while (micros() - t0 < 65000) {
+    bool h = port->IDR & maske; uint32_t t = micros();
+    if (h) hoch = true; else tief = true;
+    if (h && !war) an = t;
+    if (!h && war && an) laengster = max(laengster, t - an);
+    war = h;
+  }
+  servoPuls = !hoch ? 0 : !tief ? -1 : (int)laengster;
+}
 void servoUpdate() {
+  servoBuchse();
   if (servoIst == servoSoll || millis() - servoSchritt < 10) return;
   servoSchritt = millis();
   int d = servoSoll - servoIst, s = max(1, STOPP_TEMPO);
@@ -718,13 +750,16 @@ void scanAnalog() {
 
 // Servo-Test ('v'): langsam ganz auf und zu fahren, damit man sieht, ob er ueberhaupt reagiert
 void servoTest() {
-  Serial.println("Servo-Test an D2: 0 -> 180 -> Ruhestellung");
+  servoBuchse();
+  Serial.print("Servo-Test an D"); Serial.print(servoPin); Serial.println(": 0 -> 180 -> Ruhestellung");
   for (int w = 0; w <= 180; w += 5) { servoSchreiben(w); delay(25); }
   delay(400);
   for (int w = 180; w >= 0; w -= 5) { servoSchreiben(w); delay(25); }
   delay(400);
   servoWinkel(stoppOffen ? STOPP_AUF : STOPP_ZU);
-  Serial.println("Servo-Test fertig. Nichts bewegt? Stecker drehen (Signal an ~2) und 9V-Netzteil pruefen.");
+  delay(100);
+  servoMessen();
+  Serial.print("Servo-Test fertig. Puls am Pin: "); Serial.print(servoPuls); Serial.println(" us (gut: 500..2500, 0 = dauernd LOW, -1 = dauernd HIGH)");
 }
 
 // alle Motoren aus (z. B. wenn das M5 wegfaellt); Weihnachtsmodus laeuft weiter

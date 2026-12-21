@@ -295,6 +295,7 @@ String statusJson() {
   s += ",\"weihnacht\":"; s += (weihnacht || baumAn) ? "true" : "false";   // Baum an zaehlt als Weihnachtsmodus
   s += ",\"ton\":\"";     s += !weihnacht ? "" : m5Spielt() ? "m5" : "giga"; s += "\"";   // wer die Musik spielt
   s += ",\"liedb\":";     s += String(liedBytes);
+  s += ",\"sp\":[" + String(servoPin) + "," + String(servoPuls) + "]";   // Servo: Pin, zuletzt gemessener Puls in us
   s += ",\"lied\":";      s += String(liedBytes / AUDIO_RATE);
   s += ",\"grund\":\"";   s += ampelGrund();
   s += "\",\"ota\":\"";     s += otaMeldung;

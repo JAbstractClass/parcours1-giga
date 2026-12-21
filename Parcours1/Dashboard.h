@@ -605,7 +605,7 @@ function hud(s,p){
   $('g_s').textContent=s.ls!==undefined?'Kugeln durch · Lichtschranke '+s.ls:'Kugeln durch';
   if(p&&s.notaus&&!p.notaus)slam('Gestoppt','Not-Aus · alle Motoren aus','not',3000);
 }
-let tt;function toast(m){const t=$('toast');t.textContent=m;t.classList.add('show');clearTimeout(tt);tt=setTimeout(()=>t.classList.remove('show'),2400);}
+let tt;function toast(m,ms){const t=$('toast');t.textContent=m;t.classList.add('show');clearTimeout(tt);tt=setTimeout(()=>t.classList.remove('show'),ms||2400);}
 function log(m){const l=$('log');const d=document.createElement('div');d.innerHTML='<span>'+new Date().toLocaleTimeString('de-DE')+'</span><span></span>';d.lastChild.textContent=m;l.prepend(d);while(l.children.length>80)l.lastChild.remove();}
 function head(t,sub){$('sub').textContent=sub;const h=$('hl'),b=$('hlt');if(h._t===t)return;h._t=t;h.classList.add('swap');setTimeout(()=>{b.textContent=t;h.classList.remove('swap');},300);}
 const hsSet=(k,on,txt)=>{const e=$('hs_'+k);e.classList.toggle('on',on);e.querySelector('em').textContent=txt;};
@@ -757,6 +757,7 @@ async function cmd(c){
     if(c==='j'&&!s.weihnacht&&!s.lied)toast('Erst ein Lied hochladen');
     if(b){b.classList.remove('busy');b.classList.add('done');setTimeout(()=>b.classList.remove('done'),700);}
     if(c==='x')toast('Alle Motoren aus');
+    if(c==='v'&&s.sp){const [d,u]=s.sp,m=u>=400&&u<=2600?'Signal an D'+d+' ist da ('+u+' µs). Steht der Servo trotzdem: Strom oder Servo prüfen':'Kein Servo-Signal an D'+d+' ('+(u===0?'dauernd LOW':u===-1?'dauernd HIGH':u+' µs')+')';log(m);toast(m,9000);}
   }catch(e){folge++;offen--;if(c==='q'&&alt)render(alt);if(b)b.classList.remove('busy');toast(c==='q'?'Nicht quittiert: Giga nicht erreichbar':'Giga nicht erreichbar');}
 }
 P1.cmd=cmd;
@@ -789,6 +790,7 @@ const ACT=[
  {t:'Stoppstelle',d:'Servo an SERVO 1 (D2)',test:['s','Freigeben'],extra:['v','Servo-Test'],arc:1,p:[
    ['stopp_zu','Winkel geschlossen',0,180,1,deg],['stopp_auf','Winkel offen',0,180,1,deg],
    ['stopp_ms','Offen für',30,1500,10,ms],['stopp_tempo','Tempo',0,30,1,v=>v?v*100+' °/s':'maximal'],
+   ['servo_an_2','Servo steckt an SERVO 2 statt SERVO 1 (vorher das Baum-Relais dort abziehen)'],
    ['stopp_auto','Automatisch freigeben, wenn der Aufzug läuft'],['stopp_takt','Abstand der Freigaben',1000,30000,500,sec],
    ['sensor_an','Automatik gibt nur frei, wenn der Sensor eine Kugel meldet'],['sensor_typ','Erschütterungssensor (Shock) statt Reflexsensor'],
    ['sensor_empf','Shock: Empfindlichkeit',1,10,1,v=>v===10?'10 · maximal':v+''],['sensor_sperr','Shock: Mindestabstand zwischen zwei Kugeln',10,2000,10,ms],['sensor_inv','Reflex: Signal umkehren'],

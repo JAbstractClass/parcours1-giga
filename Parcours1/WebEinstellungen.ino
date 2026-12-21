@@ -16,6 +16,7 @@ Param PARAMS[] = {
   {"stopp_auf",   &STOPP_AUF,         0,   180,   0},
   {"stopp_ms",    &STOPP_OFFEN_MS,    30,  3000,  0},
   {"stopp_tempo", &STOPP_TEMPO,       0,   30,    0},
+  {"servo_an_2",  &SERVO_AN_2,        0,   1,     0},
   {"stopp_auto",  &STOPP_AUTOMATIK,   0,   1,     0},
   {"stopp_takt",  &STOPP_INTERVALL_MS,1000,60000, 0},
   {"led_blink",   &LED_BLINKCODE,     0,   1,     0},

@@ -13,7 +13,7 @@ GIGA = sys.argv[1] if len(sys.argv) > 1 else ""
 START = time.time()
 E = {"aufzug_pwm": 200, "aufzug_umk": 0, "weiche_pwm": 255, "weiche_ms": 750, "weiche_umk": 0, "hebel_pwm": 180,
      "hebel_ms": 350, "hebel_umk": 0, "stopp_zu": 60, "stopp_auf": 120, "stopp_ms": 180, "stopp_tempo": 0,
-     "stopp_auto": 1, "stopp_takt": 8000, "led_blink": 1, "sensor_an": 1, "sensor_inv": 0, "stopp_nach": 120, "laut": 100, "boost": 5, "sensor_typ": 1, "sensor_sperr": 150, "sensor_empf": 10, "stau_s": 30, "m5_waechter": 1, "ls_filter": 2, "ls_sperr": 20, "mess_s": 50, "strecke1": 2200, "strecke2": 1200, "s2_empf": 10, "s2_sperr": 500}
+     "servo_an_2": 0, "stopp_auto": 1, "stopp_takt": 8000, "led_blink": 1, "sensor_an": 1, "sensor_inv": 0, "stopp_nach": 120, "laut": 100, "boost": 5, "sensor_typ": 1, "sensor_sperr": 150, "sensor_empf": 10, "stau_s": 30, "m5_waechter": 1, "ls_filter": 2, "ls_sperr": 20, "mess_s": 50, "strecke1": 2200, "strecke2": 1200, "s2_empf": 10, "s2_sperr": 500}
 E0 = dict(E)
 def einst(): return json.dumps({**{k: [v, E0[k]] for k, v in E.items()}, "gespeichert": True})
 S = {"aufzug": False, "leds": True, "stopp": False, "weiche": 1, "hebel": 1,
@@ -77,7 +77,7 @@ class H(BaseHTTPRequestHandler):
             elif c == "s": S["stopp"] = True; S["_zu"] = time.time() + .3; S["kugeln"] += 1
             elif c == "l": S["leds"] = not S["leds"]
             elif c == "q": S.update(notaus=False, ampel="g", grund="", stau=False, _stoer="", m5="ok", ota="")
-            elif c == "v": pass
+            elif c == "v": S["sp"] = [3 if E["servo_an_2"] else 2, 1204]
             elif c == "j": S["weihnacht"] = not S["weihnacht"] and S["lied"] > 0
             elif c == "x": S.update(aufzug=False, stopp=False, notaus=True, ampel="r", grund="Not-Aus")
             return self.send(json.dumps(status()))
