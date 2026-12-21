@@ -79,6 +79,7 @@ bool mqttSenden(const char* thema, const String& text) {
 }
 
 void mqttNachricht(int groesse) {
+  netzT = millis();
   String thema = mqtt.messageTopic();
   String text;
   while (mqtt.available()) text += (char)mqtt.read();
@@ -130,7 +131,7 @@ void m5Waechter() {
 }
 
 void mqttLoop() {
-  if (!wlanOk) return;
+  if (!wlanOk) { m5Waechter(); return; }   // ohne WLAN fehlt auch das Lebenszeichen: Waechter bleibt scharf
   // War der Giga selbst blockiert (HTTPS-Abfrage, Update), ist das kein Ausfall des M5:
   // Lebenszeichen-Uhr dann neu starten, damit der Waechter nicht faelschlich ausloest.
   static unsigned long letzterLauf = 0;
@@ -143,6 +144,7 @@ void mqttLoop() {
   // Broker suchen bzw. Adresse aktuell halten
   int n = udpAn ? suchUdp.parsePacket() : 0;
   if (n > 0) {
+    netzT = millis();
     char b[32]; int l = suchUdp.read(b, sizeof(b) - 1); b[max(0, l)] = 0;
     if (strncmp(b, "P1BROKER", 8) == 0) {
       IPAddress ip = suchUdp.remoteIP();

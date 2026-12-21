@@ -34,6 +34,10 @@ const unsigned long UPDATE_PRUEF_MS = 60000;   // so oft auf GitHub nach neuer V
 
 WiFiServer server(80);
 bool wlanOk = false;
+// fuer das Wiederverbinden (WebWlan.ino)
+bool wlanNotnetz = false, wlanSichtbar = false;   // eigenes Notfall-WLAN aktiv / Hotspot war beim Start zu sehen
+volatile unsigned long netzT = 0;                 // zuletzt etwas aus dem Netz empfangen
+uint32_t wlanNeu = 0;                             // so oft neu verbunden
 String otaUrl = "";           // gesetzt -> Update wird im naechsten loop ausgefuehrt
 String otaMeldung = "";
 // OTA-Speicher nur EINMAL einbinden: ein zweites begin() schlaegt mit Fehler -3 fehl
@@ -175,6 +179,7 @@ void webSetup() {
     if (st != WL_CONNECTED) {
       Serial.println("WLAN-Verbindung fehlgeschlagen -> eigenes WLAN. Sichtbare Netze:");
       wlanScan();
+      wlanSichtbar = hotspotSichtbar(); wlanNotnetz = true;
     }
   }
   if (st != WL_CONNECTED) {
@@ -187,7 +192,7 @@ void webSetup() {
   }
   delay(500);
   server.begin();
-  wlanOk = true;
+  wlanOk = true; netzT = millis();
   Serial.print("Weboberflaeche: http://"); Serial.println(WiFi.localIP());
 
   // pruefen, ob OTA moeglich ist
@@ -298,7 +303,7 @@ String statusJson() {
   s += ",\"mh\":\"";      s += messHinweis; s += "\"";
   s += ",\"a8\":";        s += String(a8Wert);
   s += ",\"f2\":";        s += String(stoss2Flanken);
-  s += ",\"diag\":\"web " + String(dWeb) + " mqtt " + String(dMqtt) + " poll " + String(dPoll) + " send " + String(dSend) + " conn " + String(dConn) + " verb " + String(verbindungen) + " m5rssi " + String(m5Rssi) + "\"";
+  s += ",\"diag\":\"web " + String(dWeb) + " mqtt " + String(dMqtt) + " poll " + String(dPoll) + " send " + String(dSend) + " conn " + String(dConn) + " verb " + String(verbindungen) + " wlan " + String(wlanNeu) + " m5rssi " + String(m5Rssi) + "\"";
   s += ",\"m5\":";        s += m5Status();
   s += ",\"lauf\":";      s += String(laufSekunden());
   s += ",\"taster\":\"";  s += tL.zustand != tL.ruhe ? "1" : "0"; s += tM.zustand != tM.ruhe ? "1" : "0"; s += tR.zustand != tR.ruhe ? "1" : "0"; s += "\"";   // 1 = gedrueckt
@@ -383,7 +388,7 @@ void webLoop() {
   if (!offen) {
     c = server.accept();
     if (!c) return;
-    offen = true; offenT = millis();
+    offen = true; offenT = netzT = millis();
   }
   if (!c.available()) {
     if (!c.connected() || millis() - offenT > 300) { c.stop(); offen = false; }
@@ -559,6 +564,7 @@ String githubVersion() {
   });
   letzterDownloadCode = code;
   internetOk = (code == 200);
+  if (internetOk) netzT = millis();
   text.trim();
   if (code != 200 || text.length() < 7 || text.length() > 40) return "";
   for (unsigned i = 0; i < text.length(); i++) if (!isHexadecimalDigit(text[i])) return "";

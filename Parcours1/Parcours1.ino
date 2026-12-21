@@ -604,8 +604,9 @@ String p1Token = "";                               // Zugang zum Server, kommt v
 const char* P1_STIMME_URL = "https://minime.love66.app/p1/stimme";
 String claudeOk = "";                              // "<job>:ja" / "<job>:nein" vom M5, wird per HTTPS an den Server gegeben
 
+extern bool wlanOk;                               // Web.ino
 void claudeOkSenden() {
-  if (!claudeOk.length()) return;
+  if (!claudeOk.length() || !wlanOk) return;
   String t = claudeOk; claudeOk = "";
   int k = t.indexOf(':');
   if (k != 12 || p1Token.length() < 24) return;
@@ -996,6 +997,7 @@ void loop() {
   if (live && millis() - liveZeit >= 300) { liveZeit = millis(); tasterRoh(); }
 
   unsigned long t0 = millis();
+  wlanUpdate();
   webLoop();
   unsigned long t1 = millis();
   mqttLoop();

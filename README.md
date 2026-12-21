@@ -108,6 +108,7 @@ Taster werden digital mit internem Pull-up gelesen: Die Analogwerte zeigen mit d
 - **Kaputter Sketch / Giga hängt:** RST doppelt drücken (Bootloader), dann per USB: `./flash.sh`
 - **Auto-Update nur in Ruhe:** Der Giga installiert eine neue Version erst, wenn 30 s lang nichts lief und nichts bedient wurde, und kündigt sie dann 20 s vorher an (Dashboard, M5). Jede Bedienung verschiebt das Update. Der Knopf „Jetzt von GitHub laden“ startet es sofort.
 - Lokal per USB mit ungespeicherten Änderungen gebaut → Firmware heißt `lokal` und macht **kein** Auto-Update (damit lokale Tests nicht überschrieben werden). Über den Knopf „Jetzt von GitHub laden“ geht es trotzdem.
+- **WLAN-Ausfall:** Ist der Hotspot weg, verbindet sich der Giga von selbst neu (Versuch alle paar Sekunden, `Parcours1/WebWlan.ino`). War er schon beim Einschalten aus, läuft das eigene Notfall-WLAN, bis der Hotspot auftaucht; dann startet der Giga im Stillstand einmal neu.
 - WLAN-Daten stehen in `Parcours1/arduino_secrets.h` (öffentlich im Repo, bewusst so entschieden). eduroam geht mit dem Giga nicht (WPA2-Enterprise).
 - Motoren brauchen das 9 V-Netzteil, USB allein reicht nicht.
 - Datenvolumen: Der Giga fragt jede Minute per HTTPS die Version ab, ein Update lädt ca. 380 KB. Das Dashboard zeigt eine Schätzung („Daten des Giga“). Den Gesamtverbrauch des iPhones kennt nur das iPhone selbst (Einstellungen → Mobilfunk). Abfrage-Intervall: `UPDATE_PRUEF_MS` in `Web.ino`.
